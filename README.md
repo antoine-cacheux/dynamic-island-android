@@ -1,0 +1,40 @@
+# Dynamic Island pour Android
+
+Une « Dynamic Island » façon iPhone pour Android (testée sur Pixel / Android 16) : une pilule noire autour de la caméra frontale et une carte flottante détachée pour le contenu déplié.
+
+## Fonctions
+- **Au repos** : petit cercle collé autour de la caméra.
+- **Notifications** : carte flottante (icône, titre, texte) ; toucher pour ouvrir l'appli. Respecte « Ne pas déranger ».
+- **Musique** (Spotify, YouTube Music, Deezer…) : pochette + égaliseur dans la pilule ; carte avec pochette carrée, titre, progression et commandes.
+- **Charge** : éclair + pourcentage au branchement / débranchement.
+- **Alarmes de l'Horloge** : carte avec Arrêter / Répéter quand une alarme sonne.
+- Toucher n'importe où ailleurs referme la carte ; glisser vers le haut aussi.
+- Réglages : largeurs, marge autour de la caméra, décalages, durée des notifications, interrupteurs par fonction.
+
+## Permissions
+| Permission | Usage |
+|---|---|
+| Service d'accessibilité | Seul moyen de dessiner par-dessus la barre d'état. `canRetrieveWindowContent="false"` : aucun contenu d'écran n'est lu. |
+| Accès aux notifications | Notifications, musique en cours, alarmes. |
+
+L'appli **ne demande pas l'accès Internet** : aucune donnée ne quitte le téléphone.
+
+## Compiler
+Prérequis : JDK 17+, Android SDK (platform 35, build-tools 35).
+
+```bash
+echo "sdk.dir=/chemin/vers/android-sdk" > local.properties
+gradle assembleRelease
+# APK : app/build/outputs/apk/release/app-release.apk
+```
+
+## Installer
+1. Play Protect peut bloquer l'installation (appli hors Play Store demandant l'accessibilité) : désactiver temporairement *Play Store → Play Protect → ⚙ → Analyser les applis*, installer, puis réactiver. Ou `adb install`.
+2. Infos de l'appli → ⋮ → **Autoriser les paramètres restreints**.
+3. Activer le service d'accessibilité puis l'accès aux notifications depuis l'écran de l'appli.
+
+## Structure
+- `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
+- `IslandView` — pilule, carte flottante, animations, gestes.
+- `NotifListener` — notifications, sessions média, alarmes.
+- `MainActivity` — écran de configuration.
