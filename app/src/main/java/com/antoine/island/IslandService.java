@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityEvent;
 public class IslandService extends AccessibilityService {
     static IslandService instance;
     IslandView island;
+    private PrivacyMonitor privacy;
 
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -36,9 +37,15 @@ public class IslandService extends AccessibilityService {
         registerReceiver(powerReceiver, f);
         NotifListener.pushMediaToIsland();
         NotifListener.rescanLive();
+        privacy = new PrivacyMonitor(this);
+        privacy.start();
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        // seul le nom de l'appli au premier plan est utilisé (aucun contenu d'écran)
+        if (privacy != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            privacy.onForeground(event.getPackageName());
+    }
     @Override public void onInterrupt() { }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -48,6 +55,7 @@ public class IslandService extends AccessibilityService {
 
     @Override public void onDestroy() {
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
+        if (privacy != null) privacy.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;

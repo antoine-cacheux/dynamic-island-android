@@ -8,6 +8,7 @@ Une « Dynamic Island » façon iPhone pour Android (testée sur Pixel / Android
 - **Musique** (Spotify, YouTube Music, Deezer…) : pochette + égaliseur dans la pilule ; carte avec pochette carrée, titre, progression et commandes.
 - **Charge** : éclair + pourcentage au branchement / débranchement.
 - **Alarmes de l'Horloge** : carte avec Arrêter / Répéter quand une alarme sonne.
+- **Caméra / micro** : point vert (caméra) ou orange (micro) dans la pilule quand une appli les utilise, alerte brève au démarrage, détail au toucher et journal des utilisations dans les réglages. Android ne dit pas quelle appli s'en sert : l'appli indiquée est celle au premier plan à ce moment-là.
 - Toucher n'importe où ailleurs referme la carte ; glisser vers le haut aussi.
 - Réglages : largeurs, marge autour de la caméra, décalages, durée des notifications, interrupteurs par fonction.
 
@@ -37,4 +38,5 @@ gradle assembleRelease
 - `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
 - `IslandView` — pilule, carte flottante, animations, gestes.
 - `NotifListener` — notifications, sessions média, alarmes.
+- `PrivacyMonitor` — détection caméra / micro et journal.
 - `MainActivity` — écran de configuration.

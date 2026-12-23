@@ -68,7 +68,7 @@ public class IslandView extends FrameLayout {
         java.util.List<Action> actions = new java.util.ArrayList<>();
     }
 
-    enum Pill { IDLE, MEDIA, CHARGING, ALARM }
+    enum Pill { IDLE, MEDIA, CHARGING, ALARM, PRIVACY }
     enum Card { NONE, NOTIF, MEDIA, ALARM }
 
     private static final int ORANGE = 0xFFFF9F0A;
@@ -122,6 +122,16 @@ public class IslandView extends FrameLayout {
     private Media media;
     private Live alarm;
 
+    // ---- indicateur caméra / micro
+    private static final int GREEN = 0xFF30D158;
+    private final View privacyDot;
+    private final GradientDrawable dotBg = new GradientDrawable();
+    private ValueAnimator dotPulse;
+    private boolean privCam, privMic;
+    private String privApp;
+    private Drawable privIcon;
+    private long privSince;
+
     private final Runnable hideCardRunnable = this::hideCard;
     private final Runnable pillBack = this::goBasePill;
     private final Runnable tick = new Runnable() {
@@ -131,7 +141,10 @@ public class IslandView extends FrameLayout {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (p, k) -> { computeGeometry(); applyPill(false); layoutCard(); };
+            (p, k) -> {
+                if ("privacy_log".equals(k)) return; // le journal ne change pas l'affichage
+                computeGeometry(); applyPill(false); layoutCard();
+            };
 
     public IslandView(Context ctx) {
         super(ctx);
@@ -160,6 +173,16 @@ public class IslandView extends FrameLayout {
         compactLayer.setAlpha(0f);
         compactLayer.setVisibility(GONE);
         addView(compactLayer, new LayoutParams(-1, -1));
+
+        // point vert (caméra) / orange (micro), à droite de la pilule, comme sur iPhone
+        privacyDot = new View(ctx);
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(GREEN);
+        privacyDot.setBackground(dotBg);
+        privacyDot.setVisibility(GONE);
+        LayoutParams dlp = new LayoutParams(dp(8), dp(8), Gravity.END | Gravity.CENTER_VERTICAL);
+        dlp.rightMargin = dp(10);
+        addView(privacyDot, dlp);
 
         GestureDetector pillGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
@@ -332,6 +355,7 @@ public class IslandView extends FrameLayout {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
         h.removeCallbacksAndMessages(null);
         if (anim != null) anim.cancel();
+        if (dotPulse != null) { dotPulse.cancel(); dotPulse = null; }
         for (View v : new View[]{card, this, scrim}) { try { wm.removeView(v); } catch (Exception ignored) { } }
         attached = cardAttached = scrimAttached = false;
     }
@@ -401,11 +425,56 @@ public class IslandView extends FrameLayout {
 
     String alarmKey() { return alarm == null ? null : alarm.key; }
 
+    private boolean privacyOn() { return (privCam || privMic) && prefs.getBoolean("privacy", true); }
+
+    void setPrivacy(boolean cam, boolean mic, String app, Drawable icon, long since) {
+        boolean was = privacyOn();
+        privCam = cam; privMic = mic; privApp = app; privIcon = icon; privSince = since;
+        if (privacyOn() != was || pill == Pill.PRIVACY || pill == Pill.IDLE) goBasePill();
+        else applyPill(true);
+    }
+
+    /** Alerte brève quand la caméra ou le micro s'allume. */
+    void showPrivacyAlert(boolean isCam, String app, Drawable icon) {
+        if (cardMode == Card.ALARM || cardMode == Card.MEDIA) return;
+        bindPrivacyCard(isCam, app, icon, isCam ? "Caméra activée" : "Micro activé",
+                "Appli au premier plan : " + app);
+        showCard(Card.NOTIF, false);
+        h.removeCallbacks(hideCardRunnable);
+        h.postDelayed(hideCardRunnable, 3000);
+    }
+
+    private void showPrivacyDetails() {
+        boolean isCam = privCam;
+        String since = PrivacyMonitor.formatDur(System.currentTimeMillis() - privSince);
+        String what = privCam && privMic ? "Caméra et micro actifs" : privCam ? "Caméra active" : "Micro actif";
+        bindPrivacyCard(isCam, privApp, privIcon, what,
+                "Depuis " + since + " · appli au premier plan au démarrage : " + privApp
+                        + ". Android ne permet pas de savoir avec certitude quelle appli s'en sert.");
+        showCard(Card.NOTIF, true);
+    }
+
+    private void bindPrivacyCard(boolean isCam, String app, Drawable icon, String title, String text) {
+        notifApp.setText("Confidentialité");
+        notifTitle.setText(title);
+        notifText.setText(text);
+        notifText.setVisibility(VISIBLE);
+        if (icon != null) notifIcon.setImageDrawable(icon);
+        else {
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(isCam ? GREEN : ORANGE);
+            d.setSize(dp(44), dp(44));
+            notifIcon.setImageDrawable(d);
+        }
+        notifIntent = null;
+    }
+
     // ------------------------------------------------------------ pilule
 
     private void goBasePill() {
         h.removeCallbacks(pillBack);
-        setPill(alarm != null ? Pill.ALARM : media != null ? Pill.MEDIA : Pill.IDLE);
+        setPill(alarm != null ? Pill.ALARM : media != null ? Pill.MEDIA : privacyOn() ? Pill.PRIVACY : Pill.IDLE);
     }
 
     private void setPill(Pill p) {
@@ -424,6 +493,7 @@ public class IslandView extends FrameLayout {
         Card c = expandable();
         if (pill == Pill.CHARGING) { goBasePill(); return; }
         if (c != Card.NONE) showCard(c, true);
+        else if (privacyOn()) showPrivacyDetails();
         else animateTo(curW + dp(16), curH + dp(4), (curH + dp(4)) / 2f, 160, () -> applyPill(true)); // petit rebond
     }
 
@@ -439,6 +509,7 @@ public class IslandView extends FrameLayout {
         // Au repos : un simple cercle autour de la caméra (+ largeur réglable en option)
         float idleW = Math.max(holeW + 2 * dp(prefs.getInt("pad", 5)), pillH) + dp(prefs.getInt("idle_extra", 0));
         if (p == Pill.IDLE) return new float[]{idleW, pillH, pillH / 2f};
+        if (p == Pill.PRIVACY) return new float[]{idleW + dp(40), pillH, pillH / 2f};
         float activeW = Math.max(idleW, dp(prefs.getInt("active_w", 200)));
         return new float[]{activeW, pillH, pillH / 2f};
     }
@@ -472,6 +543,19 @@ public class IslandView extends FrameLayout {
                 break;
             default: showCompact = false;
         }
+        // point caméra / micro
+        boolean dot = privacyOn();
+        dotBg.setColor(privCam ? GREEN : ORANGE);
+        privacyDot.setVisibility(dot ? VISIBLE : GONE);
+        compactLayer.setPadding(dp(8), 0, dot ? dp(26) : dp(12), 0);
+        if (dot && dotPulse == null) {
+            dotPulse = ValueAnimator.ofFloat(1f, 0.45f);
+            dotPulse.setDuration(900);
+            dotPulse.setRepeatMode(ValueAnimator.REVERSE);
+            dotPulse.setRepeatCount(ValueAnimator.INFINITE);
+            dotPulse.addUpdateListener(a -> privacyDot.setAlpha((float) a.getAnimatedValue()));
+            dotPulse.start();
+        } else if (!dot && dotPulse != null) { dotPulse.cancel(); dotPulse = null; }
         if (showCompact) {
             compactLayer.setVisibility(VISIBLE);
             compactLayer.animate().alpha(1f).setStartDelay(animate ? 120 : 0).setDuration(animate ? 180 : 0).start();
@@ -574,6 +658,7 @@ public class IslandView extends FrameLayout {
         }
         h.removeCallbacks(hideCardRunnable);
         if (c == Card.MEDIA || (c == Card.ALARM && byUser)) h.postDelayed(hideCardRunnable, 15000);
+        else if (c == Card.NOTIF && byUser) h.postDelayed(hideCardRunnable, 8000);
 
         cardLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         layoutCard();

@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
     static final String PREFS = "island";
     private SharedPreferences prefs;
     private LinearLayout root;
-    private TextView a11yStatus, notifStatus, mediaStatus;
+    private TextView a11yStatus, notifStatus, mediaStatus, privacyLog;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
             toggle("Musique en cours", "media", true),
             toggle("Branchement du chargeur", "charging", true),
             toggle("Alarmes de l'Horloge", "timers", true),
+            toggle("Indicateur caméra / micro (point vert / orange)", "privacy", true),
+            toggle("Alerte quand la caméra ou le micro s'allume", "privacy_alert", true),
             toggle("Retour haptique", "haptics", true)
         );
 
@@ -118,6 +120,17 @@ public class MainActivity extends Activity {
         root.addView(tests);
 
 
+        header("Journal caméra / micro");
+        privacyLog = label("", 12, 0xFF3A3A3C);
+        privacyLog.setTextIsSelectable(true);
+        TextView logNote = label("L'appli indiquée est celle qui était au premier plan : Android ne dit pas avec certitude qui utilise la caméra.", 11, 0xFF6C6C70);
+        logNote.setPadding(0, dp(8), 0, 0);
+        Button clear = button("Effacer le journal", v -> { PrivacyMonitor.clearLog(this); privacyLog.setText(PrivacyMonitor.readLog(this)); });
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(-1, -2);
+        clp2.topMargin = dp(10);
+        clear.setLayoutParams(clp2);
+        card(privacyLog, logNote, clear);
+
         mediaStatus = label("", 13, 0xFF6C6C70);
         mediaStatus.setPadding(0, dp(12), 0, 0);
         root.addView(mediaStatus);
@@ -139,6 +152,7 @@ public class MainActivity extends Activity {
         }
         NotifListener.pushMediaToIsland();
         refreshMediaStatus();
+        if (privacyLog != null) privacyLog.setText(PrivacyMonitor.readLog(this));
     }
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
