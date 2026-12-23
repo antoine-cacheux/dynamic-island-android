@@ -30,7 +30,7 @@ class PrivacyMonitor {
     private static final String LOG_KEY = "privacy_log";
     private static final int LOG_MAX = 50;
 
-    private final IslandService svc;
+    private final Context svc;
     private final SharedPreferences prefs;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final CameraManager cm;
@@ -55,7 +55,7 @@ class PrivacyMonitor {
     };
     private boolean micNow;
 
-    PrivacyMonitor(IslandService svc) {
+    PrivacyMonitor(Context svc) {
         this.svc = svc;
         prefs = svc.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
         cm = (CameraManager) svc.getSystemService(Context.CAMERA_SERVICE);
@@ -112,7 +112,7 @@ class PrivacyMonitor {
     }
 
     void push() {
-        IslandView v = svc.island;
+        IslandView v = Edition.island();
         if (v == null) return;
         String app = cam ? camApp : micApp;
         v.setPrivacy(cam, mic, label(app), icon(app), cam ? camStart : micStart);
@@ -123,7 +123,7 @@ class PrivacyMonitor {
         // Pas d'alerte pour le déverrouillage par le visage / l'écran de verrouillage
         KeyguardManager km = (KeyguardManager) svc.getSystemService(Context.KEYGUARD_SERVICE);
         if (km != null && km.isKeyguardLocked()) return;
-        IslandView v = svc.island;
+        IslandView v = Edition.island();
         if (v != null) v.showPrivacyAlert(isCam, label(pkg), icon(pkg));
     }
 

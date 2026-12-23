@@ -6,8 +6,15 @@ android {
         applicationId 'com.antoine.island'
         minSdk 31
         targetSdk 35
-        versionCode 9
-        versionName '1.8'
+        versionCode 10
+        versionName '1.9'
+    }
+    // complete : accessibilité + notifications (toutes les fonctions)
+    // lite     : aucune permission sensible, n'est pas bloquée par Play Protect
+    flavorDimensions 'edition'
+    productFlavors {
+        complete { dimension 'edition' }
+        lite { dimension 'edition'; applicationIdSuffix '.lite'; versionNameSuffix '-lite' }
     }
     buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

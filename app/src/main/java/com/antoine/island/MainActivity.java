@@ -51,44 +51,26 @@ public class MainActivity extends Activity {
         sv.addView(root);
         setContentView(sv);
 
-        TextView title = label("Dynamic Island", 30, Color.BLACK);
+        TextView title = label(Edition.TITLE, 30, Color.BLACK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
         root.addView(label("Une île dynamique autour de la caméra de ton Pixel.", 14, 0xFF6C6C70));
 
         header("Configuration");
-        card(
-            step("1", "Autoriser les paramètres restreints",
-                "Appli installée hors Play Store : ouvre Infos de l'appli → menu ⋮ en haut à droite → « Autoriser les paramètres restreints ».",
-                "Ouvrir les infos de l'appli", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + getPackageName()))), null),
-            step("2", "Activer le service d'accessibilité",
-                "Accessibilité → Applis téléchargées → Dynamic Island → activer. Il sert seulement à dessiner au-dessus de la barre d'état.",
-                "Ouvrir Accessibilité", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
-                t -> a11yStatus = t),
-            step("3", "Autoriser l'accès aux notifications",
-                "Pour afficher tes notifications et la musique en cours dans l'île.",
-                "Ouvrir l'accès aux notifications", v -> {
-                    Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
-                    i.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                            new ComponentName(this, NotifListener.class).flattenToString());
-                    try { startActivity(i); }
-                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
-                }, t -> notifStatus = t)
-        );
+        card(Edition.setupSteps(this));
 
         header("Fonctions");
-        card(
-            toggle("Île activée", "enabled", true),
-            toggle("Toujours visible (sinon seulement lors d'un évènement)", "always", true),
-            toggle("Notifications", "notifs", true),
-            toggle("Musique en cours", "media", true),
-            toggle("Branchement du chargeur", "charging", true),
-            toggle("Alarmes de l'Horloge", "timers", true),
-            toggle("Indicateur caméra / micro (point vert / orange)", "privacy", true),
-            toggle("Alerte quand la caméra ou le micro s'allume", "privacy_alert", true),
-            toggle("Retour haptique", "haptics", true)
-        );
+        java.util.List<View> fx = new java.util.ArrayList<>();
+        fx.add(toggle("Île activée", "enabled", true));
+        fx.add(toggle("Toujours visible (sinon seulement lors d'un évènement)", "always", true));
+        if (Edition.FULL) fx.add(toggle("Notifications", "notifs", true));
+        fx.add(toggle(Edition.FULL ? "Musique en cours" : "Lecture audio (sans titre ni pochette)", "media", true));
+        fx.add(toggle("Branchement du chargeur", "charging", true));
+        if (Edition.FULL) fx.add(toggle("Alarmes de l'Horloge", "timers", true));
+        fx.add(toggle("Indicateur caméra / micro (point vert / orange)", "privacy", true));
+        fx.add(toggle("Alerte quand la caméra ou le micro s'allume", "privacy_alert", true));
+        fx.add(toggle("Retour haptique", "haptics", true));
+        card(fx.toArray(new View[0]));
 
         header("Ajustement autour de la caméra");
         card(
@@ -104,18 +86,18 @@ public class MainActivity extends Activity {
         LinearLayout tests = new LinearLayout(this);
         tests.setOrientation(LinearLayout.HORIZONTAL);
         tests.addView(button("Notification", v -> {
-            IslandService s = IslandService.instance;
-            if (s == null || s.island == null) { toastNotReady(); return; }
-            s.island.showNotification("Messages", "Test", "Ça marche ! La carte flotte sous l'île 🎉",
+            IslandView island = Edition.island();
+            if (island == null) { toastNotReady(); return; }
+            island.showNotification("Messages", "Test", "Ça marche ! La carte flotte sous l'île 🎉",
                     getDrawable(R.drawable.ic_launcher), null);
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         View gap = new View(this);
         tests.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
         tests.addView(button("Charge", v -> {
-            IslandService s = IslandService.instance;
-            if (s == null || s.island == null) { toastNotReady(); return; }
+            IslandView island = Edition.island();
+            if (island == null) { toastNotReady(); return; }
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-            s.island.showCharging(true, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
+            island.showCharging(true, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(tests);
 
@@ -123,7 +105,7 @@ public class MainActivity extends Activity {
         header("Journal caméra / micro");
         privacyLog = label("", 12, 0xFF3A3A3C);
         privacyLog.setTextIsSelectable(true);
-        TextView logNote = label("L'appli indiquée est celle qui était au premier plan : Android ne dit pas avec certitude qui utilise la caméra.", 11, 0xFF6C6C70);
+        TextView logNote = label(Edition.FULL ? "L'appli indiquée est celle qui était au premier plan : Android ne dit pas avec certitude qui utilise la caméra." : "La version Lite ne peut pas savoir quelle appli utilise la caméra ou le micro, seulement quand.", 11, 0xFF6C6C70);
         logNote.setPadding(0, dp(8), 0, 0);
         Button clear = button("Effacer le journal", v -> { PrivacyMonitor.clearLog(this); privacyLog.setText(PrivacyMonitor.readLog(this)); });
         LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(-1, -2);
@@ -135,22 +117,14 @@ public class MainActivity extends Activity {
         mediaStatus.setPadding(0, dp(12), 0, 0);
         root.addView(mediaStatus);
 
-        TextView help = label("\nAstuces : touche l'île pendant la musique pour ouvrir le lecteur, appui long ou glissé vers le bas pour l'agrandir, glissé vers le haut pour la refermer. Touche une notification pour ouvrir l'appli. Une fois la carte ouverte, touche n'importe où ailleurs pour la refermer, ou glisse-la vers le haut. Touche la carte du lecteur pour ouvrir l'appli de musique.", 13, 0xFF6C6C70);
+        TextView help = label("\n" + Edition.help(), 13, 0xFF6C6C70);
         root.addView(help);
 
     }
 
     @Override protected void onResume() {
         super.onResume();
-        boolean a11y = IslandService.instance != null || isA11yEnabled();
-        boolean notif = isNotifEnabled();
-        if (a11yStatus != null) status(a11yStatus, a11y);
-        if (notifStatus != null) status(notifStatus, notif);
-        // Après une mise à jour, Android oublie souvent de reconnecter l'écoute des notifications
-        if (notif && NotifListener.instance == null) {
-            android.service.notification.NotificationListenerService.requestRebind(new ComponentName(this, NotifListener.class));
-        }
-        NotifListener.pushMediaToIsland();
+        Edition.onResume(this);
         refreshMediaStatus();
         if (privacyLog != null) privacyLog.setText(PrivacyMonitor.readLog(this));
     }
@@ -158,7 +132,9 @@ public class MainActivity extends Activity {
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private void refreshMediaStatus() {
         if (mediaStatus == null) return;
-        mediaStatus.setText("Musique détectée : " + NotifListener.mediaDebug);
+        String ms = Edition.mediaStatus();
+        mediaStatus.setVisibility(ms == null ? View.GONE : View.VISIBLE);
+        if (ms != null) mediaStatus.setText(ms);
         ui.removeCallbacksAndMessages(null);
         ui.postDelayed(this::refreshMediaStatus, 1000);
     }
@@ -168,37 +144,27 @@ public class MainActivity extends Activity {
         ui.removeCallbacksAndMessages(null);
     }
 
-    private boolean isA11yEnabled() {
-        String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return s != null && s.contains(getPackageName() + "/");
-    }
-
-    private boolean isNotifEnabled() {
-        String s = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        return !TextUtils.isEmpty(s) && s.contains(getPackageName() + "/");
-    }
-
     private void previewActive() {
-        IslandService s = IslandService.instance;
-        if (s == null || s.island == null) return;
+        IslandView island = Edition.island();
+        if (island == null) return;
         BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-        s.island.previewActive(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
+        island.previewActive(bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
     }
 
     private void toastNotReady() {
-        android.widget.Toast.makeText(this, "Active d'abord le service d'accessibilité (étape 2)", android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(this, Edition.NOT_READY, android.widget.Toast.LENGTH_LONG).show();
     }
 
     // ---------------------------------------------------------------- UI helpers
 
-    private void status(TextView t, boolean ok) {
+    void status(TextView t, boolean ok) {
         t.setText(ok ? "✓ Activé" : "● À faire");
         t.setTextColor(ok ? 0xFF248A3D : 0xFFC93400);
     }
 
-    private interface Sink { void take(TextView t); }
+    interface Sink { void take(TextView t); }
 
-    private View step(String n, String title, String desc, String btn, View.OnClickListener l, Sink statusSink) {
+    View step(String n, String title, String desc, String btn, View.OnClickListener l, Sink statusSink) {
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(0, dp(8), 0, dp(12));
@@ -270,7 +236,7 @@ public class MainActivity extends Activity {
         root.addView(c);
     }
 
-    private Button button(String s, View.OnClickListener l) {
+    Button button(String s, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
@@ -283,7 +249,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private TextView label(String s, int sp, int color) {
+    TextView label(String s, int sp, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
@@ -291,7 +257,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private int dp(float v) {
+    int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 }

@@ -12,7 +12,22 @@ Une « Dynamic Island » façon iPhone pour Android (testée sur Pixel / Android
 - Toucher n'importe où ailleurs referme la carte ; glisser vers le haut aussi.
 - Réglages : largeurs, marge autour de la caméra, décalages, durée des notifications, interrupteurs par fonction.
 
-## Permissions
+## Deux versions
+| | Complète (`DynamicIsland.apk`) | Lite (`DynamicIsland-Lite.apk`) |
+|---|---|---|
+| Notifications dans l'île | ✅ | ❌ |
+| Musique | titre, pochette, progression, commandes | « Lecture en cours » + lecture/pause/suivant (sans titre ni pochette) |
+| Charge | ✅ | ✅ |
+| Alarmes de l'Horloge | ✅ | ❌ |
+| Point caméra / micro + journal | ✅ (avec l'appli au premier plan) | ✅ (sans le nom de l'appli) |
+| Autorisations | accessibilité + accès aux notifications | « Afficher par-dessus les autres applis » uniquement |
+| Play Protect | bloquée à l'installation hors Play Store | non bloquée par la protection anti-fraude |
+
+Les deux peuvent être installées en même temps (identifiants différents). Compiler : `gradle assembleCompleteRelease` ou `gradle assembleLiteRelease`.
+
+La Lite dessine l'île sous la couche de la barre d'état : les icônes système restent au-dessus, et un toucher sur la pilule peut ouvrir le volet de notifications au lieu de la carte.
+
+## Permissions (version complète)
 | Permission | Usage |
 |---|---|
 | Service d'accessibilité | Seul moyen de dessiner par-dessus la barre d'état. `canRetrieveWindowContent="false"` : aucun contenu d'écran n'est lu. |
@@ -26,7 +41,7 @@ Prérequis : JDK 17+, Android SDK (platform 35, build-tools 35).
 ```bash
 echo "sdk.dir=/chemin/vers/android-sdk" > local.properties
 gradle assembleRelease
-# APK : app/build/outputs/apk/release/app-release.apk
+# APK : app/build/outputs/apk/{complete,lite}/release/
 ```
 
 ## Installer

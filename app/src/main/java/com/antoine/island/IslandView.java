@@ -146,8 +146,14 @@ public class IslandView extends FrameLayout {
                 computeGeometry(); applyPill(false); layoutCard();
             };
 
-    public IslandView(Context ctx) {
+    /** Type de fenêtre : overlay d'accessibilité (complète) ou overlay d'appli (Lite). */
+    private final int windowType;
+
+    public IslandView(Context ctx) { this(ctx, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY); }
+
+    public IslandView(Context ctx, int windowType) {
         super(ctx);
+        this.windowType = windowType;
         wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
 
@@ -317,9 +323,9 @@ public class IslandView extends FrameLayout {
         scrimLp.setTitle("DynamicIslandScrim");
     }
 
-    private static WindowManager.LayoutParams overlayParams(int w, int hgt) {
+    private WindowManager.LayoutParams overlayParams(int w, int hgt) {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, hgt,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -437,8 +443,10 @@ public class IslandView extends FrameLayout {
     /** Alerte brève quand la caméra ou le micro s'allume. */
     void showPrivacyAlert(boolean isCam, String app, Drawable icon) {
         if (cardMode == Card.ALARM || cardMode == Card.MEDIA) return;
+        boolean unknown = app == null || app.equals("inconnue");
         bindPrivacyCard(isCam, app, icon, isCam ? "Caméra activée" : "Micro activé",
-                "Appli au premier plan : " + app);
+                unknown ? (isCam ? "Une appli utilise la caméra" : "Une appli utilise le micro")
+                        : "Appli au premier plan : " + app);
         showCard(Card.NOTIF, false);
         h.removeCallbacks(hideCardRunnable);
         h.postDelayed(hideCardRunnable, 3000);
@@ -448,8 +456,9 @@ public class IslandView extends FrameLayout {
         boolean isCam = privCam;
         String since = PrivacyMonitor.formatDur(System.currentTimeMillis() - privSince);
         String what = privCam && privMic ? "Caméra et micro actifs" : privCam ? "Caméra active" : "Micro actif";
+        boolean unknown = privApp == null || privApp.equals("inconnue");
         bindPrivacyCard(isCam, privApp, privIcon, what,
-                "Depuis " + since + " · appli au premier plan au démarrage : " + privApp
+                "Depuis " + since + (unknown ? "" : " · appli au premier plan au démarrage : " + privApp)
                         + ". Android ne permet pas de savoir avec certitude quelle appli s'en sert.");
         showCard(Card.NOTIF, true);
     }
@@ -800,8 +809,20 @@ public class IslandView extends FrameLayout {
     }
 
     private void transport(int which) {
-        if (media == null || media.controller == null) return;
+        if (media == null) return;
         haptic();
+        if (media.controller == null) { // version Lite : touches multimédia envoyées à l'appli audio active
+            int code = which == 0 ? android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                     : which == 2 ? android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+                     : android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code));
+            am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code));
+            if (which == 1) { media.playing = !media.playing; bindMedia(); }
+            h.removeCallbacks(hideCardRunnable);
+            h.postDelayed(hideCardRunnable, 15000);
+            return;
+        }
         MediaController.TransportControls tc = media.controller.getTransportControls();
         if (which == 0) tc.skipToPrevious();
         else if (which == 2) tc.skipToNext();
