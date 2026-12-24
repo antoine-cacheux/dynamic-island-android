@@ -24,22 +24,7 @@ La vue agrandie se replie après **5 s** sans interaction.
 ## Jamais affiché
 Alertes caméra / micro, appels, agenda, activités en direct d'Android (minuteurs, livraisons…). La pilule est masquée quand le téléphone est **verrouillé**, en **plein écran** (vidéo, jeu) et en paysage.
 
-## Deux versions
-| | Complète (`DynamicIsland.apk`) | Lite (`DynamicIsland-Lite.apk`) |
-|---|---|---|
-| Compteur de messages non lus | ✅ | ❌ |
-| Musique / vidéo | titre, pochette, progression réglable, commandes | « Lecture en cours » + lecture/pause/suivant |
-| Téléchargements | ✅ | ❌ |
-| Batterie des écouteurs | ✅ | ✅ |
-| Charge | ✅ | ✅ |
-| Autorisations | accessibilité + accès aux notifications (+ appareils à proximité, facultatif) | « Afficher par-dessus les autres applis » (+ appareils à proximité, facultatif) |
-| Play Protect | bloquée à l'installation hors Play Store | non bloquée par la protection anti-fraude |
-
-Les deux peuvent être installées en même temps (identifiants différents). Compiler : `gradle assembleCompleteRelease` ou `gradle assembleLiteRelease`.
-
-La Lite dessine l'île sous la couche de la barre d'état : les icônes système restent au-dessus, et un toucher sur la pilule peut ouvrir le volet de notifications au lieu de la carte.
-
-## Permissions (version complète)
+## Permissions
 | Permission | Usage |
 |---|---|
 | Service d'accessibilité | Dessiner autour de la caméra et ouvrir le volet de notifications. `canRetrieveWindowContent="false"` : aucun contenu d'écran n'est lu. |
@@ -54,17 +39,19 @@ Prérequis : JDK 17+, Android SDK (platform 35, build-tools 35).
 ```bash
 echo "sdk.dir=/chemin/vers/android-sdk" > local.properties
 gradle assembleRelease
-# APK : app/build/outputs/apk/{complete,lite}/release/
+# APK : app/build/outputs/apk/release/app-release.apk
 ```
 
 ## Installer
 1. Play Protect peut bloquer l'installation (appli hors Play Store demandant l'accessibilité) : désactiver temporairement *Play Store → Play Protect → ⚙ → Analyser les applis*, installer, puis réactiver. Ou `adb install`.
 2. Infos de l'appli → ⋮ → **Autoriser les paramètres restreints**.
 3. Activer le service d'accessibilité puis l'accès aux notifications depuis l'écran de l'appli.
+4. Si l'île n'apparaît pas, la ligne « Île : … » en bas de l'écran de l'appli indique pourquoi (service non connecté, masquée…).
 
 ## Structure
 - `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
 - `IslandView` — pilule, carte flottante, animations, gestes.
-- `NotifListener` — notifications, sessions média, alarmes.
+- `NotifListener` — sessions média, téléchargements, nombre de messages non lus (lecture seule).
 - `HeadsetMonitor` — batterie des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.
+- `Edition` — étapes d'installation et liens avec les services.

@@ -67,11 +67,12 @@ public class MainActivity extends Activity {
         java.util.List<View> fx = new java.util.ArrayList<>();
         fx.add(toggle("Île activée", "enabled", true));
         fx.add(toggle("Toujours visible au repos (petit cercle autour de la caméra)", "always", true));
-        fx.add(toggle(Edition.FULL ? "Musique et vidéo" : "Lecture audio (sans titre ni pochette)", "media", true));
-        if (Edition.FULL) fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
-        if (Edition.FULL) fx.add(toggle("Téléchargements", "downloads", true));
+        fx.add(toggle("Musique et vidéo", "media", true));
+        fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
+        fx.add(toggle("Téléchargements", "downloads", true));
         fx.add(toggle("Batterie des écouteurs", "headset", true));
         fx.add(toggle("Mise en charge", "charging", true));
+        fx.add(toggle("Masquer en plein écran (vidéo, jeu)", "hide_fullscreen", true));
         fx.add(toggle("Retour haptique", "haptics", true));
         card(fx.toArray(new View[0]));
 
@@ -92,7 +93,7 @@ public class MainActivity extends Activity {
             if (island == null) { toastNotReady(); return; }
             // aperçu 4 s : icône + compteur, puis retour à l'état réel
             island.setUnread(getPackageName(), getDrawable(R.drawable.ic_launcher), 2, true);
-            root.postDelayed(() -> { if (Edition.FULL) Edition.refreshUnread(); else island.setUnread(null, null, 0, false); }, 4200);
+            root.postDelayed(Edition::refreshUnread, 4200);
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         View gap = new View(this);
         tests.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
@@ -118,6 +119,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         Edition.onResume(this);
+        if (Edition.island() != null) Edition.island().recheck();
         refreshMediaStatus();
         if (btStatus != null) status(btStatus, HeadsetMonitor.permitted(this));
     }
@@ -125,7 +127,9 @@ public class MainActivity extends Activity {
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private void refreshMediaStatus() {
         if (mediaStatus == null) return;
-        String ms = Edition.mediaStatus();
+        IslandView isl = Edition.island();
+        String ms = "Île : " + (isl == null ? "service d'accessibilité non connecté" : isl.stateDebug())
+                + "\n" + Edition.mediaStatus();
         mediaStatus.setVisibility(ms == null ? View.GONE : View.VISIBLE);
         if (ms != null) mediaStatus.setText(ms);
         ui.removeCallbacksAndMessages(null);

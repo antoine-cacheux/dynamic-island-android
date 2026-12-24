@@ -153,7 +153,7 @@ public class IslandView extends FrameLayout {
     private int unreadTotal;
     private String unreadPkg;
     private Drawable unreadIcon;
-    private boolean locked, fullscreen;
+    private boolean locked, fullscreen, sawStatusBar;
 
     private final Runnable endAlert = () -> { alert = Alert.NONE; refresh(true); };
     private final Runnable collapse = this::closeCard;
@@ -218,8 +218,12 @@ public class IslandView extends FrameLayout {
         });
         setOnTouchListener((v, e) -> pillGd.onTouchEvent(e));
         // Plein écran (vidéo, jeu) : la barre d'état est masquée → on masque l'île
+        // Sécurité : on ne masque que si la barre d'état a déjà été vue visible dans cette fenêtre.
+        // Sinon (fenêtre au-dessus de la barre d'état, sans info fiable), l'île reste affichée.
         setOnApplyWindowInsetsListener((v, insets) -> {
-            boolean fs = !insets.isVisible(WindowInsets.Type.statusBars());
+            boolean vis = insets.isVisible(WindowInsets.Type.statusBars());
+            if (vis) sawStatusBar = true;
+            boolean fs = sawStatusBar && !vis;
             if (fs != fullscreen) { fullscreen = fs; refresh(false); }
             return insets;
         });
@@ -436,11 +440,12 @@ public class IslandView extends FrameLayout {
     private void updateLocked() {
         KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
         PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-        boolean l = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
-        if (l != locked) { locked = l; refresh(false); }
-        else if (!attached) refresh(false);
-        else refresh(false);
+        locked = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+        refresh(false);
     }
+
+    /** Appelé quand l'écran de réglages s'ouvre : l'état du verrouillage est relu. */
+    void recheck() { updateLocked(); requestApplyInsets(); }
 
     // ------------------------------------------------------------ API publique
 
@@ -491,7 +496,21 @@ public class IslandView extends FrameLayout {
 
     private boolean islandOff() {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        return landscape || locked || fullscreen || !prefs.getBoolean("enabled", true);
+        return landscape || locked || (fullscreen && prefs.getBoolean("hide_fullscreen", true))
+                || !prefs.getBoolean("enabled", true);
+    }
+
+    /** État lisible pour l'écran de réglages. */
+    String stateDebug() {
+        if (!attached) return "non affichée : fenêtre non créée";
+        List<String> why = new ArrayList<>();
+        if (!prefs.getBoolean("enabled", true)) why.add("désactivée");
+        if (locked) why.add("téléphone verrouillé");
+        if (fullscreen && prefs.getBoolean("hide_fullscreen", true)) why.add("plein écran détecté");
+        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) why.add("paysage");
+        if (!why.isEmpty()) return "masquée : " + TextUtils.join(", ", why);
+        Kind k = currentKind();
+        return "affichée" + (k != null ? " (" + k.name().toLowerCase() + ")" : unreadTotal > 0 ? " (messages)" : " (repos)");
     }
 
     private List<Kind> available() {
@@ -879,7 +898,7 @@ public class IslandView extends FrameLayout {
         if (media == null) return;
         haptic();
         scheduleCollapse();
-        if (media.controller == null) { // version Lite : touches multimédia envoyées à l'appli audio active
+        if (media.controller == null) { // sans session exploitable : touches multimédia envoyées à l'appli audio active
             int code = which == 0 ? android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
                      : which == 2 ? android.view.KeyEvent.KEYCODE_MEDIA_NEXT
                      : android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;

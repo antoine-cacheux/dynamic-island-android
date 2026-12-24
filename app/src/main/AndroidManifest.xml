@@ -14,5 +14,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Sert seulement à dessiner autour de la caméra et à ouvrir le volet. Aucun contenu d'écran n'est lu. -->
+        <service android:name=".IslandService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility"/>
+        </service>
+
+        <!-- Lecture seule : musique, téléchargements, nombre de messages non lus. -->
+        <service android:name=".NotifListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
+
     </application>
 </manifest>

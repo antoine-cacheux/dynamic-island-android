@@ -8,9 +8,8 @@ import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
 
-/** Version complète : accessibilité + accès aux notifications. */
+/** Étapes d'installation et liens avec les services (accessibilité + accès aux notifications). */
 final class Edition {
-    static final boolean FULL = true;
     static final String TITLE = "Dynamic Island";
     static final String NOT_READY = "Active d'abord le service d'accessibilité (étape 2)";
 
