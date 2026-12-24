@@ -32,7 +32,7 @@ final class Edition {
                 "Ouvrir Accessibilité", v -> a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
                 t -> a11yStatus = t),
             a.step("3", "Autoriser l'accès aux notifications",
-                "Pour afficher tes notifications et la musique en cours dans l'île.",
+                "Pour la musique en cours, les téléchargements et le compteur de messages non lus (icône de l'appli + nombre, jamais le contenu). Tes notifications restent inchangées.",
                 "Ouvrir l'accès aux notifications", v -> {
                     Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
                     i.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
@@ -57,12 +57,21 @@ final class Edition {
         NotifListener.pushMediaToIsland();
     }
 
+    /** Balayage vers le bas : ouvre le volet de notifications comme d'habitude. */
+    static void openShade(android.content.Context c) {
+        IslandService s = IslandService.instance;
+        if (s != null) s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+    }
+
+    /** Recompte réel des messages non lus (après un test). */
+    static void refreshUnread() { NotifListener.recountNow(); }
+
     static String mediaStatus() { return "Musique détectée : " + NotifListener.mediaDebug; }
 
     static String help() {
-        return "Astuces : touche l'île pendant la musique pour ouvrir le lecteur, appui long ou glissé vers le bas pour l'agrandir. "
-             + "Touche une notification pour ouvrir l'appli. Une fois la carte ouverte, touche n'importe où ailleurs pour la refermer, "
-             + "ou glisse-la vers le haut. Touche la carte du lecteur pour ouvrir l'appli de musique.";
+        return "Gestes : appui = agrandir (et régler la progression d'une musique ou d'une vidéo) · appui long = ouvrir l'appli · "
+             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement) · balayage vers le bas = volet de notifications. "
+             + "La vue agrandie se replie seule après 5 s. L'île se masque quand le téléphone est verrouillé et en plein écran.";
     }
 
     private Edition() { }

@@ -41,12 +41,23 @@ final class Edition {
         if (overlay) LiteService.start(a);
     }
 
+    /** Balayage vers le bas : ouvre le volet de notifications (permission EXPAND_STATUS_BAR, non sensible). */
+    static void openShade(android.content.Context c) {
+        try {
+            Object sb = c.getSystemService("statusbar");
+            sb.getClass().getMethod("expandNotificationsPanel").invoke(sb);
+        } catch (Throwable ignored) { }
+    }
+
+    /** Recompte réel des messages non lus (après un test). */
+    static void refreshUnread() {  }
+
     static String mediaStatus() { return null; }
 
     static String help() {
-        return "Version Lite : pas d'accès aux notifications ni à l'accessibilité. La musique s'affiche sans titre ni pochette "
-             + "(commandes lecture / pause / suivant disponibles), pas de notifications ni d'alarmes. "
-             + "Une fois la carte ouverte, touche n'importe où ailleurs pour la refermer.";
+        return "Version Lite : sans accès aux notifications ni à l'accessibilité. Pas de compteur de messages ni de téléchargements ; "
+             + "la musique s'affiche sans titre ni pochette. Gestes : appui = agrandir · appui long = ouvrir l'appli · "
+             + "balayage gauche / droite = info suivante · balayage vers le bas = volet. Repli automatique après 5 s.";
     }
 
     private Edition() { }

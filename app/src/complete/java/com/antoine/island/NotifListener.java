@@ -20,6 +20,7 @@ import android.service.notification.StatusBarNotification;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import com.antoine.island.IslandView.Download;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,7 +84,7 @@ public class NotifListener extends NotificationListenerService {
         try { for (StatusBarNotification sbn : getActiveNotifications()) adoptMediaNotification(sbn); }
         catch (Exception ignored) { }
         refresh();
-        rescanLive();
+        recount(null);
     }
 
     @Override public void onListenerDisconnected() {
@@ -141,6 +142,7 @@ public class NotifListener extends NotificationListenerService {
             PlaybackState ps = c.getPlaybackState();
             m = new IslandView.Media();
             m.controller = c;
+            m.pkg = c.getPackageName();
             m.playing = isActive(ps);
             if (md != null) {
                 m.title = md.getString(MediaMetadata.METADATA_KEY_TITLE);
@@ -172,49 +174,107 @@ public class NotifListener extends NotificationListenerService {
         } catch (Exception e) { return pkg; }
     }
 
-    // ------------------------------------------------------------ minuteurs / alarmes
+    // ------------------------------------------------------------ messages non lus
 
-    /** Appli Horloge d'Android (Google Clock sur Pixel). */
-    private static boolean isClockApp(String pkg) {
-        return pkg.contains("deskclock") || pkg.equals("com.google.android.clock");
+    /** Applis de messagerie / SMS / e-mail reconnues même sans catégorie. */
+    private static final java.util.Set<String> MESSAGING = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.whatsapp", "com.whatsapp.w4b", "com.facebook.orca", "com.facebook.mlite", "com.instagram.android",
+            "org.thoughtcrime.securesms", "org.telegram.messenger", "org.telegram.plus", "com.discord",
+            "com.snapchat.android", "com.google.android.apps.messaging", "com.android.mms", "com.samsung.android.messaging",
+            "com.google.android.gm", "com.microsoft.office.outlook", "ch.protonmail.android", "com.yahoo.mobile.client.android.mail",
+            "com.skype.raider", "com.viber.voip", "com.microsoft.teams", "com.Slack", "jp.naver.line.android"));
+
+    private static boolean isMessage(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        if (sbn.isOngoing()) return false;
+        if (Notification.CATEGORY_CALL.equals(n.category) || Notification.CATEGORY_EVENT.equals(n.category)
+                || Notification.CATEGORY_REMINDER.equals(n.category) || Notification.CATEGORY_ALARM.equals(n.category)) return false;
+        if (Notification.CATEGORY_MESSAGE.equals(n.category) || Notification.CATEGORY_EMAIL.equals(n.category)) return true;
+        String tpl = n.extras.getString(Notification.EXTRA_TEMPLATE);
+        if ("android.app.Notification$MessagingStyle".equals(tpl)) return true;
+        return MESSAGING.contains(sbn.getPackageName());
     }
 
-    /** Texte court qu'Android 16 affiche dans la puce de la barre d'état (Live Updates). */
-    private static final String EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText";
-
-    /** Alarme (ou fin de minuteur) de l'Horloge en train de sonner. */
-    private static boolean isRinging(StatusBarNotification sbn) {
-        if (!isClockApp(sbn.getPackageName())) return false;
+    /** Nombre de messages portés par une notification, sans en lire le contenu. */
+    private static int countOf(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
-        return n.fullScreenIntent != null && (n.flags & Notification.FLAG_GROUP_SUMMARY) == 0;
+        if (n.number > 0) return n.number;
+        android.os.Parcelable[] msgs = n.extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable.class);
+        if (msgs != null && msgs.length > 0) return msgs.length;
+        return 1;
     }
 
-    private IslandView.Live toLive(StatusBarNotification sbn) {
-        Notification n = sbn.getNotification();
-        Bundle ex = n.extras;
-        IslandView.Live l = new IslandView.Live();
-        l.key = sbn.getKey();
-        CharSequence t = ex.getCharSequence(Notification.EXTRA_TITLE);
-        CharSequence x = ex.getCharSequence(Notification.EXTRA_TEXT);
-        l.title = t == null ? null : t.toString();
-        l.text = x == null ? null : x.toString();
-        if (l.title == null) l.title = appName(sbn.getPackageName());
-        l.chrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER);
-        l.countDown = ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN);
-        l.when = n.when;
-        CharSequence sc = ex.getCharSequence(EXTRA_SHORT_CRITICAL_TEXT);
-        if (sc != null) l.shortText = sc.toString();
-        CharSequence sub = ex.getCharSequence(Notification.EXTRA_SUB_TEXT);
-        if (sub != null) l.subText = sub.toString();
-        // Pas de chrono déclaré mais une heure de fin dans le futur : c'est un compte à rebours
-        if (!l.chrono && n.when > System.currentTimeMillis() + 1000) { l.chrono = true; l.countDown = true; }
-        l.content = n.contentIntent;
-        try { if (n.getSmallIcon() != null) l.icon = n.getSmallIcon().loadDrawable(createPackageContext(sbn.getPackageName(), 0)); }
-        catch (Exception e) { try { l.icon = n.getSmallIcon().loadDrawable(this); } catch (Exception ignored) { } }
-        if (n.actions != null) for (Notification.Action a : n.actions) {
-            if (a.title != null && a.actionIntent != null) l.actions.add(new IslandView.Live.Action(a.title.toString(), a.actionIntent));
+    private int lastTotal;
+
+    /** Recompte les messages non lus à partir des notifications encore présentes (lues = retirées). */
+    private void recount(StatusBarNotification posted) {
+        IslandService s = IslandService.instance;
+        StatusBarNotification[] all;
+        try { all = getActiveNotifications(); } catch (Exception e) { return; }
+        if (all == null) return;
+        java.util.Map<String, Integer> perPkg = new java.util.HashMap<>();
+        java.util.Map<String, Integer> summaries = new java.util.HashMap<>();
+        String lastPkg = null;
+        long lastTime = -1;
+        Download dl = null;
+        long dlTime = -1;
+        for (StatusBarNotification sbn : all) {
+            if (sbn.getPackageName().equals(getPackageName())) continue;
+            if (isMessage(sbn)) {
+                boolean summary = (sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+                if (summary) summaries.merge(sbn.getPackageName(), countOf(sbn), Integer::sum);
+                else perPkg.merge(sbn.getPackageName(), countOf(sbn), Integer::sum);
+                if (sbn.getPostTime() > lastTime) { lastTime = sbn.getPostTime(); lastPkg = sbn.getPackageName(); }
+            } else if (isDownload(sbn) && sbn.getPostTime() > dlTime) {
+                dlTime = sbn.getPostTime();
+                dl = toDownload(sbn);
+            }
         }
-        return l;
+        // une appli qui ne poste qu'un résumé de groupe compte via ce résumé
+        for (java.util.Map.Entry<String, Integer> e : summaries.entrySet()) perPkg.putIfAbsent(e.getKey(), e.getValue());
+        int total = 0;
+        for (int v : perPkg.values()) total += v;
+        boolean isNew = posted != null && isMessage(posted) && total > lastTotal;
+        lastTotal = total;
+        if (s == null || s.island == null) return;
+        Drawable icon = null;
+        if (lastPkg != null) { try { icon = getPackageManager().getApplicationIcon(lastPkg); } catch (Exception ignored) { } }
+        s.island.setUnread(lastPkg, icon, total, isNew);
+        s.island.setDownload(dl);
+    }
+
+    // ------------------------------------------------------------ téléchargements
+
+    private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.android.providers.downloads", "com.android.vending", "com.android.chrome", "com.brave.browser",
+            "org.mozilla.firefox", "com.google.android.apps.nbu.files", "com.microsoft.emmx", "com.opera.browser",
+            "com.sec.android.app.sbrowser", "com.google.android.apps.photos"));
+
+    /** Téléchargement en cours : notification permanente avec une barre de progression,
+     *  hors activités en direct gérées par Android (ProgressStyle / mises à jour promues). */
+    private static boolean isDownload(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        if (!sbn.isOngoing()) return false;
+        if ("android.app.Notification$ProgressStyle".equals(n.extras.getString(Notification.EXTRA_TEMPLATE))) return false;
+        if ((n.flags & 0x00040000) != 0) return false; // FLAG_PROMOTED_ONGOING (Live Updates d'Android 16+)
+        boolean hasBar = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+                || n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
+        if (!hasBar) return false;
+        return DOWNLOADERS.contains(sbn.getPackageName()) || Notification.CATEGORY_PROGRESS.equals(n.category);
+    }
+
+    private Download toDownload(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        Download d = new Download();
+        d.key = sbn.getKey();
+        d.pkg = sbn.getPackageName();
+        d.appName = appName(d.pkg);
+        d.progress = n.extras.getInt(Notification.EXTRA_PROGRESS, 0);
+        d.max = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
+        d.indeterminate = n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
+        d.content = n.contentIntent;
+        try { d.icon = getPackageManager().getApplicationIcon(d.pkg); } catch (Exception ignored) { }
+        return d;
     }
 
     private String appName(String pkg) {
@@ -222,77 +282,18 @@ public class NotifListener extends NotificationListenerService {
         catch (Exception e) { return pkg; }
     }
 
-    /** Relit toutes les notifications pour retrouver minuteur et alarme en cours. */
-    static void rescanLive() {
-        NotifListener l = instance;
-        IslandService s = IslandService.instance;
-        if (l == null || s == null || s.island == null) return;
-        StatusBarNotification[] all;
-        try { all = l.getActiveNotifications(); } catch (Exception e) { return; }
-        if (all == null) return;
-        StatusBarNotification ring = null;
-        for (StatusBarNotification sbn : all) {
-            if (ring == null && isRinging(sbn)) ring = sbn;
-        }
-        if (ring != null) s.island.showAlarm(l.toLive(ring)); else s.island.clearAlarm(null);
-    }
+    /** Appelé quand l'île démarre après l'écoute des notifications. */
+    static void recountNow() { if (instance != null) instance.recount(null); }
+
+    // ------------------------------------------------------------ notifications (lecture seule)
+    // Les notifications des autres applis ne sont jamais modifiées ni masquées.
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
         if (adoptMediaNotification(sbn)) { refresh(); return; }
-        IslandService s = IslandService.instance;
-        if (s == null || s.island == null) return;
-        if (sbn.getPackageName().equals(getPackageName())) return;
-        if (isRinging(sbn)) { s.island.showAlarm(toLive(sbn)); return; }
-        // Minuteurs et chronos de l'Horloge : déjà affichés nativement par Android 16, on les ignore
-        if (isClockApp(sbn.getPackageName()) && sbn.isOngoing()) return;
-        Notification n = sbn.getNotification();
-        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        if (sbn.isOngoing()) return;
-        Bundle ex = n.extras;
-        if (Notification.CATEGORY_TRANSPORT.equals(n.category)) return;
-
-        Ranking r = new Ranking();
-        if (getCurrentRanking().getRanking(sbn.getKey(), r)) {
-            if (r.getImportance() < NotificationManager.IMPORTANCE_DEFAULT) return;
-            if (r.isSuspended()) return;
-            // Respecte le mode "Ne pas déranger"
-            if (!r.matchesInterruptionFilter()) return;
-        }
-
-        CharSequence title = ex.getCharSequence(Notification.EXTRA_TITLE);
-        CharSequence text = ex.getCharSequence(Notification.EXTRA_BIG_TEXT);
-        if (text == null) text = ex.getCharSequence(Notification.EXTRA_TEXT);
-        if (title == null && text == null) return;
-
-        String sig = title + "\u0000" + text;
-        if (sig.equals(lastShown.get(sbn.getKey()))) return;
-        lastShown.put(sbn.getKey(), sig);
-        if (lastShown.size() > 200) lastShown.clear();
-
-        Drawable icon = null;
-        try {
-            Icon large = n.getLargeIcon();
-            if (large != null) icon = large.loadDrawable(this);
-            if (icon == null) icon = getPackageManager().getApplicationIcon(sbn.getPackageName());
-        } catch (Exception ignored) { }
-
-        String app;
-        try {
-            app = getPackageManager().getApplicationLabel(
-                    getPackageManager().getApplicationInfo(sbn.getPackageName(), 0)).toString();
-        } catch (Exception e) { app = sbn.getPackageName(); }
-
-        s.island.showNotification(app, title == null ? app : title.toString(),
-                text == null ? "" : text.toString(), icon, n.contentIntent);
+        recount(sbn);
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
-        lastShown.remove(sbn.getKey());
-        IslandService s = IslandService.instance;
-        if (s != null && s.island != null
-                && sbn.getKey().equals(s.island.alarmKey())) {
-            s.island.clearAlarm(sbn.getKey());
-            rescanLive();
-        }
+        recount(null);
     }
 }

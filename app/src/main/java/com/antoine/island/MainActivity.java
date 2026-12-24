@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
     static final String PREFS = "island";
     private SharedPreferences prefs;
     private LinearLayout root;
-    private TextView a11yStatus, notifStatus, mediaStatus, privacyLog;
+    private TextView mediaStatus, btStatus;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -57,39 +57,42 @@ public class MainActivity extends Activity {
         root.addView(label("Une île dynamique autour de la caméra de ton Pixel.", 14, 0xFF6C6C70));
 
         header("Configuration");
-        card(Edition.setupSteps(this));
+        java.util.List<View> steps = new java.util.ArrayList<>(java.util.Arrays.asList(Edition.setupSteps(this)));
+        steps.add(step(String.valueOf(steps.size() + 1), "Batterie des écouteurs (facultatif)",
+                "Autorisation « Appareils à proximité » : sert uniquement à lire le niveau de batterie des écouteurs Bluetooth connectés.",
+                "Autoriser", v -> requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 2), t -> btStatus = t));
+        card(steps.toArray(new View[0]));
 
         header("Fonctions");
         java.util.List<View> fx = new java.util.ArrayList<>();
         fx.add(toggle("Île activée", "enabled", true));
-        fx.add(toggle("Toujours visible (sinon seulement lors d'un évènement)", "always", true));
-        if (Edition.FULL) fx.add(toggle("Notifications", "notifs", true));
-        fx.add(toggle(Edition.FULL ? "Musique en cours" : "Lecture audio (sans titre ni pochette)", "media", true));
-        fx.add(toggle("Branchement du chargeur", "charging", true));
-        if (Edition.FULL) fx.add(toggle("Alarmes de l'Horloge", "timers", true));
-        fx.add(toggle("Indicateur caméra / micro (point vert / orange)", "privacy", true));
-        fx.add(toggle("Alerte quand la caméra ou le micro s'allume", "privacy_alert", true));
+        fx.add(toggle("Toujours visible au repos (petit cercle autour de la caméra)", "always", true));
+        fx.add(toggle(Edition.FULL ? "Musique et vidéo" : "Lecture audio (sans titre ni pochette)", "media", true));
+        if (Edition.FULL) fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
+        if (Edition.FULL) fx.add(toggle("Téléchargements", "downloads", true));
+        fx.add(toggle("Batterie des écouteurs", "headset", true));
+        fx.add(toggle("Mise en charge", "charging", true));
         fx.add(toggle("Retour haptique", "haptics", true));
         card(fx.toArray(new View[0]));
 
         header("Ajustement autour de la caméra");
         card(
             slider("Largeur au repos (en plus de la caméra)", "idle_extra", 0, 0, 120, " dp", null),
-            slider("Largeur en mode actif (musique, charge)", "active_w", 200, 80, 360, " dp", this::previewActive),
+            slider("Largeur en mode actif", "active_w", 160, 80, 360, " dp", this::previewActive),
             slider("Marge autour de la caméra", "pad", 5, 0, 16, " dp", null),
             slider("Décalage horizontal", "off_x", 0, -40, 40, " dp", null),
-            slider("Décalage vertical", "off_y", 0, -20, 30, " dp", null),
-            slider("Durée d'une notification", "notif_secs", 4, 2, 10, " s", null)
+            slider("Décalage vertical", "off_y", 0, -20, 30, " dp", null)
         );
 
         header("Tester");
         LinearLayout tests = new LinearLayout(this);
         tests.setOrientation(LinearLayout.HORIZONTAL);
-        tests.addView(button("Notification", v -> {
+        tests.addView(button("Message", v -> {
             IslandView island = Edition.island();
             if (island == null) { toastNotReady(); return; }
-            island.showNotification("Messages", "Test", "Ça marche ! La carte flotte sous l'île 🎉",
-                    getDrawable(R.drawable.ic_launcher), null);
+            // aperçu 4 s : icône + compteur, puis retour à l'état réel
+            island.setUnread(getPackageName(), getDrawable(R.drawable.ic_launcher), 2, true);
+            root.postDelayed(() -> { if (Edition.FULL) Edition.refreshUnread(); else island.setUnread(null, null, 0, false); }, 4200);
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         View gap = new View(this);
         tests.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
@@ -102,16 +105,6 @@ public class MainActivity extends Activity {
         root.addView(tests);
 
 
-        header("Journal caméra / micro");
-        privacyLog = label("", 12, 0xFF3A3A3C);
-        privacyLog.setTextIsSelectable(true);
-        TextView logNote = label(Edition.FULL ? "L'appli indiquée est celle qui était au premier plan : Android ne dit pas avec certitude qui utilise la caméra." : "La version Lite ne peut pas savoir quelle appli utilise la caméra ou le micro, seulement quand.", 11, 0xFF6C6C70);
-        logNote.setPadding(0, dp(8), 0, 0);
-        Button clear = button("Effacer le journal", v -> { PrivacyMonitor.clearLog(this); privacyLog.setText(PrivacyMonitor.readLog(this)); });
-        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(-1, -2);
-        clp2.topMargin = dp(10);
-        clear.setLayoutParams(clp2);
-        card(privacyLog, logNote, clear);
 
         mediaStatus = label("", 13, 0xFF6C6C70);
         mediaStatus.setPadding(0, dp(12), 0, 0);
@@ -126,7 +119,7 @@ public class MainActivity extends Activity {
         super.onResume();
         Edition.onResume(this);
         refreshMediaStatus();
-        if (privacyLog != null) privacyLog.setText(PrivacyMonitor.readLog(this));
+        if (btStatus != null) status(btStatus, HeadsetMonitor.permitted(this));
     }
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -137,6 +130,12 @@ public class MainActivity extends Activity {
         if (ms != null) mediaStatus.setText(ms);
         ui.removeCallbacksAndMessages(null);
         ui.postDelayed(this::refreshMediaStatus, 1000);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.start();
+        onResume();
     }
 
     @Override protected void onPause() {

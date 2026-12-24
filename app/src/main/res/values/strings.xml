@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Dynamic Island</string>
-    <string name="a11y_desc">Affiche une île dynamique autour de la caméra frontale (notifications, musique, charge). Le service d\'accessibilité sert uniquement à dessiner par-dessus la barre d\'état ; aucun contenu d\'écran n\'est lu.</string>
+    <string name="a11y_desc">Affiche une île dynamique autour de la caméra frontale (musique, messages non lus, téléchargements, écouteurs, charge). Le service d\'accessibilité sert uniquement à dessiner autour de la caméra et à ouvrir le volet de notifications ; aucun contenu d\'écran n\'est lu.</string>
 </resources>

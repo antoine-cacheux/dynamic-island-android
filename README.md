@@ -2,25 +2,37 @@
 
 Une « Dynamic Island » façon iPhone pour Android (testée sur Pixel / Android 16) : une pilule noire autour de la caméra frontale et une carte flottante détachée pour le contenu déplié.
 
-## Fonctions
-- **Au repos** : petit cercle collé autour de la caméra.
-- **Notifications** : carte flottante (icône, titre, texte) ; toucher pour ouvrir l'appli. Respecte « Ne pas déranger ».
-- **Musique** (Spotify, YouTube Music, Deezer…) : pochette + égaliseur dans la pilule ; carte avec pochette carrée, titre, progression et commandes.
-- **Charge** : éclair + pourcentage au branchement / débranchement.
-- **Alarmes de l'Horloge** : carte avec Arrêter / Répéter quand une alarme sonne.
-- **Caméra / micro** : point vert (caméra) ou orange (micro) dans la pilule quand une appli les utilise, alerte brève au démarrage, détail au toucher et journal des utilisations dans les réglages. Android ne dit pas quelle appli s'en sert : l'appli indiquée est celle au premier plan à ce moment-là.
-- Toucher n'importe où ailleurs referme la carte ; glisser vers le haut aussi.
-- Réglages : largeurs, marge autour de la caméra, décalages, durée des notifications, interrupteurs par fonction.
+## Rôle
+La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Les notifications des autres applis ne sont jamais désactivées ni modifiées.
+
+## Ce qui s'affiche (une seule information à la fois)
+- **Au repos** : petit cercle autour de la caméra.
+- **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : icône de l'appli + compteur de non-lus. Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification. Disparaît une fois les messages lus.
+- **Alertes** : un nouveau message ou la mise en charge remplace le contenu **4 s**, puis le précédent revient.
+- **Infos persistantes** : musique / vidéo, téléchargement, batterie des écouteurs. Priorité : musique > téléchargement > écouteurs.
+
+## Gestes
+| Geste | Action |
+|---|---|
+| Appui | agrandir (musique / vidéo : barre de progression réglable) |
+| Appui long | ouvrir l'appli concernée |
+| Balayage gauche / droite | info suivante, en boucle (points de repère dans la vue agrandie ; inactif s'il n'y a qu'une info) |
+| Balayage vers le bas | volet de notifications |
+
+La vue agrandie se replie après **5 s** sans interaction.
+
+## Jamais affiché
+Alertes caméra / micro, appels, agenda, activités en direct d'Android (minuteurs, livraisons…). La pilule est masquée quand le téléphone est **verrouillé**, en **plein écran** (vidéo, jeu) et en paysage.
 
 ## Deux versions
 | | Complète (`DynamicIsland.apk`) | Lite (`DynamicIsland-Lite.apk`) |
 |---|---|---|
-| Notifications dans l'île | ✅ | ❌ |
-| Musique | titre, pochette, progression, commandes | « Lecture en cours » + lecture/pause/suivant (sans titre ni pochette) |
+| Compteur de messages non lus | ✅ | ❌ |
+| Musique / vidéo | titre, pochette, progression réglable, commandes | « Lecture en cours » + lecture/pause/suivant |
+| Téléchargements | ✅ | ❌ |
+| Batterie des écouteurs | ✅ | ✅ |
 | Charge | ✅ | ✅ |
-| Alarmes de l'Horloge | ✅ | ❌ |
-| Point caméra / micro + journal | ✅ (avec l'appli au premier plan) | ✅ (sans le nom de l'appli) |
-| Autorisations | accessibilité + accès aux notifications | « Afficher par-dessus les autres applis » uniquement |
+| Autorisations | accessibilité + accès aux notifications (+ appareils à proximité, facultatif) | « Afficher par-dessus les autres applis » (+ appareils à proximité, facultatif) |
 | Play Protect | bloquée à l'installation hors Play Store | non bloquée par la protection anti-fraude |
 
 Les deux peuvent être installées en même temps (identifiants différents). Compiler : `gradle assembleCompleteRelease` ou `gradle assembleLiteRelease`.
@@ -30,8 +42,9 @@ La Lite dessine l'île sous la couche de la barre d'état : les icônes système
 ## Permissions (version complète)
 | Permission | Usage |
 |---|---|
-| Service d'accessibilité | Seul moyen de dessiner par-dessus la barre d'état. `canRetrieveWindowContent="false"` : aucun contenu d'écran n'est lu. |
-| Accès aux notifications | Notifications, musique en cours, alarmes. |
+| Service d'accessibilité | Dessiner autour de la caméra et ouvrir le volet de notifications. `canRetrieveWindowContent="false"` : aucun contenu d'écran n'est lu. |
+| Accès aux notifications | Musique en cours, téléchargements, nombre de messages non lus (lecture seule). |
+| Appareils à proximité (facultatif) | Niveau de batterie des écouteurs Bluetooth. |
 
 L'appli **ne demande pas l'accès Internet** : aucune donnée ne quitte le téléphone.
 
@@ -53,5 +66,5 @@ gradle assembleRelease
 - `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
 - `IslandView` — pilule, carte flottante, animations, gestes.
 - `NotifListener` — notifications, sessions média, alarmes.
-- `PrivacyMonitor` — détection caméra / micro et journal.
+- `HeadsetMonitor` — batterie des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.

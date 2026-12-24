@@ -10,20 +10,20 @@ import android.os.BatteryManager;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Le service d'accessibilité ne sert qu'à obtenir une fenêtre TYPE_ACCESSIBILITY_OVERLAY,
- * la seule qui puisse se dessiner par-dessus la barre d'état, autour de la caméra.
+ * Le service d'accessibilité sert uniquement à obtenir une fenêtre TYPE_ACCESSIBILITY_OVERLAY
+ * (la seule qui puisse se dessiner autour de la caméra, par-dessus la barre d'état)
+ * et à ouvrir le volet de notifications sur un balayage vers le bas. Aucun contenu d'écran n'est lu.
  */
 public class IslandService extends AccessibilityService {
     static IslandService instance;
     IslandView island;
-    private PrivacyMonitor privacy;
+    private HeadsetMonitor headset;
 
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (island == null) return;
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-            int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            island.showCharging(Intent.ACTION_POWER_CONNECTED.equals(i.getAction()), pct);
+            island.showCharging(true, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
         }
     };
 
@@ -31,21 +31,14 @@ public class IslandService extends AccessibilityService {
         instance = this;
         island = new IslandView(this);
         island.attach();
-        IntentFilter f = new IntentFilter();
-        f.addAction(Intent.ACTION_POWER_CONNECTED);
-        f.addAction(Intent.ACTION_POWER_DISCONNECTED);
-        registerReceiver(powerReceiver, f);
+        registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
+        headset = new HeadsetMonitor(this);
+        headset.start();
         NotifListener.pushMediaToIsland();
-        NotifListener.rescanLive();
-        privacy = new PrivacyMonitor(this);
-        privacy.start();
+        NotifListener.recountNow();
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        // seul le nom de l'appli au premier plan est utilisé (aucun contenu d'écran)
-        if (privacy != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-            privacy.onForeground(event.getPackageName());
-    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -55,7 +48,7 @@ public class IslandService extends AccessibilityService {
 
     @Override public void onDestroy() {
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
-        if (privacy != null) privacy.stop();
+        if (headset != null) headset.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;

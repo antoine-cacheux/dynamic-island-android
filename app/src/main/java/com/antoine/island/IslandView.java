@@ -2,8 +2,12 @@ package com.antoine.island;
 
 import android.animation.ValueAnimator;
 import android.app.ActivityOptions;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -22,7 +26,9 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
@@ -40,114 +46,129 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * L'île : une petite pilule noire autour de la caméra (cette vue), et une carte
- * flottante séparée, détachée de la pilule, pour le contenu déplié
- * (notification, lecteur, alarme) — comme les cartes "Live Updates" d'Android 16.
+ * L'île : un aperçu bref qui complète Android sans faire doublon.
+ *
+ * Règles :
+ *  - une seule information à la fois ;
+ *  - un nouveau message ou la mise en charge remplace le contenu pendant 4 s, puis le précédent revient ;
+ *  - hors alertes : musique > téléchargement > batterie des écouteurs ;
+ *  - messages : icône de l'appli + compteur uniquement (jamais de contenu, d'expéditeur ni d'objet) ;
+ *  - appui = agrandir, appui long = ouvrir l'appli, balayage gauche/droite = info suivante (en boucle),
+ *    balayage vers le bas = volet de notifications ; la vue agrandie se replie après 5 s sans interaction ;
+ *  - masquée quand le téléphone est verrouillé, en plein écran (vidéo, jeu) et en paysage.
  */
 public class IslandView extends FrameLayout {
 
     public static class Media {
-        String title, artist;
+        String title, artist, pkg;
         Bitmap art;
         boolean playing;
         long duration;
         MediaController controller;
     }
 
-    /** Alarme qui sonne, lue depuis la notification de l'Horloge. */
-    public static class Live {
-        static class Action { String title; PendingIntent pi; Action(String t, PendingIntent p) { title = t; pi = p; } }
-        String key, title, text, shortText, subText;
-        long when;
-        boolean chrono, countDown;
+    public static class Download {
+        String key, pkg, appName;
         Drawable icon;
+        int progress, max;
+        boolean indeterminate;
         PendingIntent content;
-        java.util.List<Action> actions = new java.util.ArrayList<>();
     }
 
-    enum Pill { IDLE, MEDIA, CHARGING, ALARM, PRIVACY }
-    enum Card { NONE, NOTIF, MEDIA, ALARM }
+    public static class Headset {
+        String address, name;
+        int level; // 0..100
+    }
 
-    private static final int ORANGE = 0xFFFF9F0A;
+    /** Informations persistantes, dans l'ordre de la boucle de balayage. */
+    enum Kind { MUSIC, HEADSET, DOWNLOAD }
+    enum Alert { NONE, MESSAGE, CHARGING }
+
+    private static final long ALERT_MS = 4000;
+    private static final long COLLAPSE_MS = 5000;
+    private static final int GREEN = 0xFF30D158;
 
     private final WindowManager wm;
     private final SharedPreferences prefs;
     private final Handler h = new Handler(Looper.getMainLooper());
+    private final int windowType;
     private boolean attached;
 
     // ---- pilule
     private final WindowManager.LayoutParams lp;
     private final GradientDrawable bg = new GradientDrawable();
-    private Pill pill = Pill.IDLE;
     private ValueAnimator anim;
     private float curW, curH, curR;
     private int holeCx, holeTop, holeH, holeW;
     private final LinearLayout compactLayer;
     private final ImageView compactLeftImg;
-    private final TextView compactRightText;
+    private final TextView compactRightText, badgeText;
     private final BarsView compactBars;
 
-    // ---- carte flottante
-    private final FrameLayout card;
+    // ---- vue agrandie (carte flottante détachée)
+    private final CardView card;
     private final WindowManager.LayoutParams cardLp;
-    private Card cardMode = Card.NONE;
-    private boolean cardAttached;
-
-    private final LinearLayout notifLayer;
-    private final ImageView notifIcon;
-    private final TextView notifApp, notifTitle, notifText;
-    private PendingIntent notifIntent;
+    private boolean cardOpen, cardAttached;
+    private Kind cardKind;
 
     private final LinearLayout mediaLayer;
     private final ImageView mediaArt;
     private final TextView mediaTitle, mediaArtist;
     private final BarsView mediaBars;
-    private final ProgressBar mediaProgress;
+    private final SeekBar mediaSeek;
     private final ImageView btnPlay;
+    private boolean seeking;
 
-    private final LinearLayout alarmLayer;
-    private final ImageView alarmIcon;
-    private final TextView alarmTitle, alarmTime;
-    private final LinearLayout alarmActions;
+    private final LinearLayout headsetLayer;
+    private final TextView headsetName, headsetLevel;
+    private final ProgressBar headsetBar;
 
-    // ---- couche invisible : un toucher n'importe où ferme la carte
+    private final LinearLayout downloadLayer;
+    private final ImageView downloadIcon;
+    private final TextView downloadApp, downloadPct;
+    private final ProgressBar downloadBar;
+
+    private final LinearLayout dots;
+
+    // ---- couche invisible : un toucher ailleurs replie la vue agrandie
     private final View scrim;
     private final WindowManager.LayoutParams scrimLp;
     private boolean scrimOn, scrimAttached;
-    private boolean userExpanded;
 
+    // ---- état
     private Media media;
-    private Live alarm;
+    private Headset headset;
+    private Download download;
+    private Kind selected;               // info choisie par balayage
+    private Alert alert = Alert.NONE;
+    private boolean alertPlugged;
+    private int alertPct;
+    private int unreadTotal;
+    private String unreadPkg;
+    private Drawable unreadIcon;
+    private boolean locked, fullscreen;
 
-    // ---- indicateur caméra / micro
-    private static final int GREEN = 0xFF30D158;
-    private final View privacyDot;
-    private final GradientDrawable dotBg = new GradientDrawable();
-    private ValueAnimator dotPulse;
-    private boolean privCam, privMic;
-    private String privApp;
-    private Drawable privIcon;
-    private long privSince;
-
-    private final Runnable hideCardRunnable = this::hideCard;
-    private final Runnable pillBack = this::goBasePill;
+    private final Runnable endAlert = () -> { alert = Alert.NONE; refresh(true); };
+    private final Runnable collapse = this::closeCard;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             updateProgress();
-            if (cardMode == Card.MEDIA) h.postDelayed(this, 500);
+            if (cardOpen && cardKind == Kind.MUSIC) h.postDelayed(this, 500);
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (p, k) -> {
-                if ("privacy_log".equals(k)) return; // le journal ne change pas l'affichage
-                computeGeometry(); applyPill(false); layoutCard();
-            };
+            (p, k) -> { computeGeometry(); refresh(false); layoutCard(); };
 
-    /** Type de fenêtre : overlay d'accessibilité (complète) ou overlay d'appli (Lite). */
-    private final int windowType;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { updateLocked(); }
+    };
 
     public IslandView(Context ctx) { this(ctx, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY); }
 
@@ -167,46 +188,47 @@ public class IslandView extends FrameLayout {
         compactLayer = new LinearLayout(ctx);
         compactLayer.setOrientation(LinearLayout.HORIZONTAL);
         compactLayer.setGravity(Gravity.CENTER_VERTICAL);
-        compactLayer.setPadding(dp(8), 0, dp(12), 0);
+        compactLayer.setPadding(dp(8), 0, dp(10), 0);
         compactLeftImg = roundImage(ctx, dp(6));
         compactLayer.addView(compactLeftImg, new LinearLayout.LayoutParams(dp(22), dp(22)));
         compactLayer.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
         compactRightText = text(ctx, 13, Color.WHITE, true);
         compactRightText.setFontFeatureSettings("tnum");
         compactLayer.addView(compactRightText);
+        badgeText = text(ctx, 12, Color.WHITE, true);
+        badgeText.setGravity(Gravity.CENTER);
+        badgeText.setMinWidth(dp(20));
+        badgeText.setPadding(dp(6), 0, dp(6), 0);
+        GradientDrawable bb = new GradientDrawable();
+        bb.setColor(0xFFFF3B30);
+        bb.setCornerRadius(dp(10));
+        badgeText.setBackground(bb);
+        compactLayer.addView(badgeText, new LinearLayout.LayoutParams(-2, dp(20)));
         compactBars = new BarsView(ctx);
         compactLayer.addView(compactBars, new LinearLayout.LayoutParams(dp(20), dp(16)));
         compactLayer.setAlpha(0f);
         compactLayer.setVisibility(GONE);
         addView(compactLayer, new LayoutParams(-1, -1));
 
-        // point vert (caméra) / orange (micro), à droite de la pilule, comme sur iPhone
-        privacyDot = new View(ctx);
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(GREEN);
-        privacyDot.setBackground(dotBg);
-        privacyDot.setVisibility(GONE);
-        LayoutParams dlp = new LayoutParams(dp(8), dp(8), Gravity.END | Gravity.CENTER_VERTICAL);
-        dlp.rightMargin = dp(10);
-        addView(privacyDot, dlp);
-
         GestureDetector pillGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { onPillTap(); return true; }
-            @Override public void onLongPress(MotionEvent e) { Card c = expandable(); if (c != Card.NONE) showCard(c, true); }
-            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (vy < -300) { hideCard(); return true; }
-                if (vy > 300) { Card c = expandable(); if (c != Card.NONE) { showCard(c, true); return true; } }
-                return false;
-            }
+            @Override public void onLongPress(MotionEvent e) { openCurrentApp(); }
+            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) { return onSwipe(vx, vy); }
         });
         setOnTouchListener((v, e) -> pillGd.onTouchEvent(e));
+        // Plein écran (vidéo, jeu) : la barre d'état est masquée → on masque l'île
+        setOnApplyWindowInsetsListener((v, insets) -> {
+            boolean fs = !insets.isVisible(WindowInsets.Type.statusBars());
+            if (fs != fullscreen) { fullscreen = fs; refresh(false); }
+            return insets;
+        });
 
         lp = overlayParams(1, 1);
         lp.setTitle("DynamicIsland");
 
-        // ================= carte flottante =================
-        card = new FrameLayout(ctx);
+        // ================= vue agrandie =================
+        card = new CardView(ctx);
         GradientDrawable cbg = new GradientDrawable();
         cbg.setColor(Color.BLACK);
         cbg.setCornerRadius(dp(30));
@@ -217,33 +239,20 @@ public class IslandView extends FrameLayout {
             @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(30)); }
         });
         card.setVisibility(GONE);
+        LinearLayout cardCol = new LinearLayout(ctx);
+        cardCol.setOrientation(LinearLayout.VERTICAL);
+        card.addView(cardCol, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout content = new FrameLayout(ctx);
+        cardCol.addView(content, new LinearLayout.LayoutParams(-1, -2));
 
-        // -- notification
-        notifLayer = new LinearLayout(ctx);
-        notifLayer.setOrientation(LinearLayout.HORIZONTAL);
-        notifLayer.setGravity(Gravity.CENTER_VERTICAL);
-        notifLayer.setPadding(dp(16), dp(14), dp(18), dp(14));
-        notifIcon = roundImage(ctx, dp(12));
-        notifLayer.addView(notifIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout nt = new LinearLayout(ctx);
-        nt.setOrientation(LinearLayout.VERTICAL);
-        nt.setPadding(dp(12), 0, 0, 0);
-        notifApp = text(ctx, 11, 0xFF8E8E93, false);
-        notifTitle = text(ctx, 15, Color.WHITE, true);
-        notifText = text(ctx, 13, 0xFFD1D1D6, false);
-        notifText.setSingleLine(false);
-        notifText.setMaxLines(2);
-        nt.addView(notifApp); nt.addView(notifTitle); nt.addView(notifText);
-        notifLayer.addView(nt, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        // -- lecteur
+        // -- musique / vidéo
         mediaLayer = new LinearLayout(ctx);
         mediaLayer.setOrientation(LinearLayout.VERTICAL);
-        mediaLayer.setPadding(dp(18), dp(16), dp(18), dp(8));
+        mediaLayer.setPadding(dp(18), dp(16), dp(18), dp(4));
         LinearLayout row = new LinearLayout(ctx);
         row.setGravity(Gravity.CENTER_VERTICAL);
         mediaArt = new ImageView(ctx);
-        mediaArt.setScaleType(ImageView.ScaleType.FIT_CENTER); // pochette entière, carrée, sans recadrage
+        mediaArt.setScaleType(ImageView.ScaleType.FIT_CENTER);
         row.addView(mediaArt, new LinearLayout.LayoutParams(dp(64), dp(64)));
         LinearLayout tt = new LinearLayout(ctx);
         tt.setOrientation(LinearLayout.VERTICAL);
@@ -255,13 +264,24 @@ public class IslandView extends FrameLayout {
         mediaBars = new BarsView(ctx);
         row.addView(mediaBars, new LinearLayout.LayoutParams(dp(26), dp(22)));
         mediaLayer.addView(row);
-        mediaProgress = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
-        mediaProgress.setMax(1000);
-        mediaProgress.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
-        mediaProgress.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF3A3A3C));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, dp(4));
-        plp.topMargin = dp(14);
-        mediaLayer.addView(mediaProgress, plp);
+        mediaSeek = new SeekBar(ctx);
+        mediaSeek.setMax(1000);
+        mediaSeek.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        mediaSeek.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF3A3A3C));
+        mediaSeek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        mediaSeek.setSplitTrack(false);
+        mediaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) { if (fromUser) scheduleCollapse(); }
+            @Override public void onStartTrackingTouch(SeekBar s) { seeking = true; }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                seeking = false;
+                if (media != null && media.controller != null && media.duration > 0)
+                    media.controller.getTransportControls().seekTo(media.duration * s.getProgress() / 1000);
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(32));
+        slp.topMargin = dp(8);
+        mediaLayer.addView(mediaSeek, slp);
         LinearLayout ctl = new LinearLayout(ctx);
         ctl.setGravity(Gravity.CENTER);
         ImageView btnPrev = button(ctx, new Glyph(Glyph.PREV, dp(26)), v -> transport(0));
@@ -270,43 +290,56 @@ public class IslandView extends FrameLayout {
         ctl.addView(btnPrev, new LinearLayout.LayoutParams(dp(64), dp(48)));
         ctl.addView(btnPlay, new LinearLayout.LayoutParams(dp(80), dp(48)));
         ctl.addView(btnNext, new LinearLayout.LayoutParams(dp(64), dp(48)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-        clp.topMargin = dp(4);
-        mediaLayer.addView(ctl, clp);
+        mediaLayer.addView(ctl, new LinearLayout.LayoutParams(-1, -2));
 
-        // -- alarme
-        alarmLayer = new LinearLayout(ctx);
-        alarmLayer.setOrientation(LinearLayout.VERTICAL);
-        alarmLayer.setPadding(dp(20), dp(14), dp(20), dp(14));
-        LinearLayout arow = new LinearLayout(ctx);
-        arow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout acol = new LinearLayout(ctx);
-        acol.setOrientation(LinearLayout.VERTICAL);
-        alarmTitle = text(ctx, 14, 0xFF8E8E93, false);
-        alarmTime = text(ctx, 38, ORANGE, false);
-        alarmTime.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
-        acol.addView(alarmTitle); acol.addView(alarmTime);
-        arow.addView(acol, new LinearLayout.LayoutParams(0, -2, 1f));
-        alarmIcon = new ImageView(ctx);
-        alarmIcon.setColorFilter(ORANGE);
-        arow.addView(alarmIcon, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        alarmLayer.addView(arow);
-        alarmActions = new LinearLayout(ctx);
-        LinearLayout.LayoutParams aalp = new LinearLayout.LayoutParams(-1, dp(42));
-        aalp.topMargin = dp(10);
-        alarmLayer.addView(alarmActions, aalp);
+        // -- écouteurs
+        headsetLayer = new LinearLayout(ctx);
+        headsetLayer.setOrientation(LinearLayout.VERTICAL);
+        headsetLayer.setPadding(dp(20), dp(16), dp(20), dp(8));
+        LinearLayout hrow = new LinearLayout(ctx);
+        hrow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView hicon = new ImageView(ctx);
+        hicon.setImageDrawable(new HeadphonesDrawable(Color.WHITE));
+        hrow.addView(hicon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        headsetName = text(ctx, 15, Color.WHITE, true);
+        headsetName.setPadding(dp(12), 0, dp(8), 0);
+        hrow.addView(headsetName, new LinearLayout.LayoutParams(0, -2, 1f));
+        headsetLevel = text(ctx, 22, GREEN, false);
+        headsetLevel.setFontFeatureSettings("tnum");
+        hrow.addView(headsetLevel);
+        headsetLayer.addView(hrow);
+        headsetBar = hbar(ctx);
+        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(-1, dp(6));
+        hblp.topMargin = dp(14);
+        headsetLayer.addView(headsetBar, hblp);
 
-        for (View v : cardLayers()) { v.setVisibility(GONE); card.addView(v, new FrameLayout.LayoutParams(-1, -2)); }
+        // -- téléchargement (aucun nom de fichier affiché)
+        downloadLayer = new LinearLayout(ctx);
+        downloadLayer.setOrientation(LinearLayout.VERTICAL);
+        downloadLayer.setPadding(dp(20), dp(16), dp(20), dp(8));
+        LinearLayout drow = new LinearLayout(ctx);
+        drow.setGravity(Gravity.CENTER_VERTICAL);
+        downloadIcon = roundImage(ctx, dp(8));
+        drow.addView(downloadIcon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        downloadApp = text(ctx, 15, Color.WHITE, true);
+        downloadApp.setPadding(dp(12), 0, dp(8), 0);
+        drow.addView(downloadApp, new LinearLayout.LayoutParams(0, -2, 1f));
+        downloadPct = text(ctx, 22, Color.WHITE, false);
+        downloadPct.setFontFeatureSettings("tnum");
+        drow.addView(downloadPct);
+        downloadLayer.addView(drow);
+        downloadBar = hbar(ctx);
+        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(-1, dp(6));
+        dblp.topMargin = dp(14);
+        downloadLayer.addView(downloadBar, dblp);
 
-        GestureDetector cardGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) { onCardTap(); return true; }
-            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (vy < -300 || Math.abs(vx) > 600) { hideCard(); return true; }
-                return false;
-            }
-        });
-        card.setOnTouchListener((v, e) -> cardGd.onTouchEvent(e));
+        for (View v : cardLayers()) { v.setVisibility(GONE); content.addView(v, new FrameLayout.LayoutParams(-1, -2)); }
+
+        // -- repère de boucle
+        dots = new LinearLayout(ctx);
+        dots.setGravity(Gravity.CENTER);
+        dots.setPadding(0, dp(2), 0, dp(12));
+        cardCol.addView(dots, new LinearLayout.LayoutParams(-1, -2));
 
         cardLp = overlayParams(1, WindowManager.LayoutParams.WRAP_CONTENT);
         cardLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -315,7 +348,7 @@ public class IslandView extends FrameLayout {
         // ================= couche plein écran =================
         scrim = new View(ctx);
         scrim.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) hideCard();
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) closeCard();
             return true; // consommé : pas de clic accidentel en dessous
         });
         scrimLp = overlayParams(1, 1);
@@ -323,9 +356,32 @@ public class IslandView extends FrameLayout {
         scrimLp.setTitle("DynamicIslandScrim");
     }
 
+    /** Carte qui relance le repli de 5 s à chaque interaction et gère les balayages, même sur ses boutons. */
+    private class CardView extends FrameLayout {
+        private final GestureDetector gd;
+        private boolean downOnSeek;
+        CardView(Context c) {
+            super(c);
+            gd = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+                @Override public void onLongPress(MotionEvent e) { openCurrentApp(); }
+                @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) { return onSwipe(vx, vy); }
+            });
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            scheduleCollapse();
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                Rect r = new Rect();
+                mediaSeek.getGlobalVisibleRect(r);
+                downOnSeek = mediaSeek.isShown() && r.contains((int) e.getRawX(), (int) e.getRawY());
+            }
+            if (!downOnSeek) gd.onTouchEvent(e);
+            super.dispatchTouchEvent(e);
+            return true;
+        }
+    }
+
     private WindowManager.LayoutParams overlayParams(int w, int hgt) {
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, hgt,
-                windowType,
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, hgt, windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -338,13 +394,13 @@ public class IslandView extends FrameLayout {
         return p;
     }
 
-    private View[] cardLayers() { return new View[]{notifLayer, mediaLayer, alarmLayer}; }
+    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer}; }
 
     // ------------------------------------------------------------ cycle de vie
 
     void attach() {
         computeGeometry();
-        float[] t = target(Pill.IDLE);
+        float[] t = target(false);
         curW = t[0]; curH = t[1]; curR = t[2];
         pushLayout();
         layoutCard();
@@ -354,218 +410,155 @@ public class IslandView extends FrameLayout {
         attached = true;
         try { wm.addView(card, cardLp); cardAttached = true; } catch (Exception ignored) { }
         prefs.registerOnSharedPreferenceChangeListener(prefListener);
-        applyPill(false);
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        f.addAction(Intent.ACTION_USER_PRESENT);
+        getContext().registerReceiver(screenReceiver, f);
+        updateLocked();
     }
 
     void detach() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
+        try { getContext().unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
         h.removeCallbacksAndMessages(null);
         if (anim != null) anim.cancel();
-        if (dotPulse != null) { dotPulse.cancel(); dotPulse = null; }
         for (View v : new View[]{card, this, scrim}) { try { wm.removeView(v); } catch (Exception ignored) { } }
         attached = cardAttached = scrimAttached = false;
     }
 
     void onConfigChanged() {
         computeGeometry();
-        if (isLandscape()) hideCard();
-        applyPill(false);
+        refresh(false);
         layoutCard();
+    }
+
+    private void updateLocked() {
+        KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        boolean l = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+        if (l != locked) { locked = l; refresh(false); }
+        else if (!attached) refresh(false);
+        else refresh(false);
     }
 
     // ------------------------------------------------------------ API publique
 
-    void showNotification(String app, String title, String text, Drawable icon, PendingIntent pi) {
-        if (!prefs.getBoolean("notifs", true)) return;
-        if (cardMode == Card.ALARM) return; // une alarme qui sonne reste prioritaire
-        notifApp.setText(app);
-        notifTitle.setText(title);
-        notifText.setText(text);
-        notifText.setVisibility(TextUtils.isEmpty(text) ? GONE : VISIBLE);
-        if (icon != null) notifIcon.setImageDrawable(icon); else notifIcon.setImageResource(android.R.drawable.ic_dialog_info);
-        notifIntent = pi;
-        showCard(Card.NOTIF, false);
-        h.removeCallbacks(hideCardRunnable);
-        h.postDelayed(hideCardRunnable, prefs.getInt("notif_secs", 4) * 1000L);
+    void setMedia(Media m) {
+        media = (m != null && prefs.getBoolean("media", true)) ? m : null;
+        bindMedia();
+        refresh(true);
+    }
+
+    void setDownload(Download d) {
+        download = (d != null && prefs.getBoolean("downloads", true)) ? d : null;
+        bindDownload();
+        refresh(true);
+    }
+
+    void setHeadset(Headset hs) {
+        headset = (hs != null && prefs.getBoolean("headset", true)) ? hs : null;
+        bindHeadset();
+        refresh(true);
+    }
+
+    /** Messages non lus : seulement l'icône de la dernière appli et le total. */
+    void setUnread(String pkg, Drawable icon, int total, boolean isNew) {
+        if (!prefs.getBoolean("messages", true)) total = 0;
+        unreadTotal = total;
+        unreadPkg = pkg;
+        unreadIcon = icon;
+        if (total <= 0 && alert == Alert.MESSAGE) { h.removeCallbacks(endAlert); alert = Alert.NONE; }
+        if (isNew && total > 0) showAlert(Alert.MESSAGE);
+        else refresh(true);
+    }
+
+    void showCharging(boolean plugged, int pct) {
+        if (!prefs.getBoolean("charging", true) || !plugged) return;
+        alertPlugged = true;
+        alertPct = pct;
+        showAlert(Alert.CHARGING);
     }
 
     /** Aperçu du mode actif pendant le réglage de sa largeur. */
     void previewActive(int pct) {
-        bindCharging(true, pct);
-        setPill(Pill.CHARGING);
-        h.removeCallbacks(pillBack);
-        h.postDelayed(pillBack, 2500);
+        alertPlugged = true;
+        alertPct = pct;
+        showAlert(Alert.CHARGING);
     }
 
-    void showCharging(boolean plugged, int pct) {
-        if (!prefs.getBoolean("charging", true)) return;
-        if (pill == Pill.ALARM) return;
-        bindCharging(plugged, pct);
-        setPill(Pill.CHARGING);
-        h.removeCallbacks(pillBack);
-        h.postDelayed(pillBack, 3000);
+    // ------------------------------------------------------------ logique d'affichage
+
+    private boolean islandOff() {
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        return landscape || locked || fullscreen || !prefs.getBoolean("enabled", true);
     }
 
-    void setMedia(Media m) {
-        media = (m != null && prefs.getBoolean("media", true)) ? m : null;
-        bindMedia();
-        if (media == null && cardMode == Card.MEDIA) hideCard();
-        if (pill == Pill.IDLE || pill == Pill.MEDIA) goBasePill();
+    private List<Kind> available() {
+        List<Kind> l = new ArrayList<>();
+        if (media != null) l.add(Kind.MUSIC);
+        if (headset != null) l.add(Kind.HEADSET);
+        if (download != null) l.add(Kind.DOWNLOAD);
+        return l;
     }
 
-    void showAlarm(Live a) {
-        if (!prefs.getBoolean("timers", true)) return;
-        boolean isNew = alarm == null || !alarm.key.equals(a.key);
-        alarm = a;
-        bindAlarm();
-        goBasePill();
-        if (isNew) showCard(Card.ALARM, false);
+    /** Info persistante affichée : celle choisie par balayage, sinon musique > téléchargement > écouteurs. */
+    private Kind currentKind() {
+        List<Kind> a = available();
+        if (selected != null && a.contains(selected)) return selected;
+        if (a.contains(Kind.MUSIC)) return Kind.MUSIC;
+        if (a.contains(Kind.DOWNLOAD)) return Kind.DOWNLOAD;
+        if (a.contains(Kind.HEADSET)) return Kind.HEADSET;
+        return null;
     }
 
-    void clearAlarm(String key) {
-        if (alarm == null || (key != null && !alarm.key.equals(key))) return;
-        alarm = null;
-        if (cardMode == Card.ALARM) hideCard();
-        goBasePill();
+    private void showAlert(Alert a) {
+        alert = a;
+        if (a == Alert.MESSAGE) haptic();
+        h.removeCallbacks(endAlert);
+        h.postDelayed(endAlert, ALERT_MS);
+        refresh(true);
     }
 
-    String alarmKey() { return alarm == null ? null : alarm.key; }
-
-    private boolean privacyOn() { return (privCam || privMic) && prefs.getBoolean("privacy", true); }
-
-    void setPrivacy(boolean cam, boolean mic, String app, Drawable icon, long since) {
-        boolean was = privacyOn();
-        privCam = cam; privMic = mic; privApp = app; privIcon = icon; privSince = since;
-        if (privacyOn() != was || pill == Pill.PRIVACY || pill == Pill.IDLE) goBasePill();
-        else applyPill(true);
-    }
-
-    /** Alerte brève quand la caméra ou le micro s'allume. */
-    void showPrivacyAlert(boolean isCam, String app, Drawable icon) {
-        if (cardMode == Card.ALARM || cardMode == Card.MEDIA) return;
-        boolean unknown = app == null || app.equals("inconnue");
-        bindPrivacyCard(isCam, app, icon, isCam ? "Caméra activée" : "Micro activé",
-                unknown ? (isCam ? "Une appli utilise la caméra" : "Une appli utilise le micro")
-                        : "Appli au premier plan : " + app);
-        showCard(Card.NOTIF, false);
-        h.removeCallbacks(hideCardRunnable);
-        h.postDelayed(hideCardRunnable, 3000);
-    }
-
-    private void showPrivacyDetails() {
-        boolean isCam = privCam;
-        String since = PrivacyMonitor.formatDur(System.currentTimeMillis() - privSince);
-        String what = privCam && privMic ? "Caméra et micro actifs" : privCam ? "Caméra active" : "Micro actif";
-        boolean unknown = privApp == null || privApp.equals("inconnue");
-        bindPrivacyCard(isCam, privApp, privIcon, what,
-                "Depuis " + since + (unknown ? "" : " · appli au premier plan au démarrage : " + privApp)
-                        + ". Android ne permet pas de savoir avec certitude quelle appli s'en sert.");
-        showCard(Card.NOTIF, true);
-    }
-
-    private void bindPrivacyCard(boolean isCam, String app, Drawable icon, String title, String text) {
-        notifApp.setText("Confidentialité");
-        notifTitle.setText(title);
-        notifText.setText(text);
-        notifText.setVisibility(VISIBLE);
-        if (icon != null) notifIcon.setImageDrawable(icon);
-        else {
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.OVAL);
-            d.setColor(isCam ? GREEN : ORANGE);
-            d.setSize(dp(44), dp(44));
-            notifIcon.setImageDrawable(d);
-        }
-        notifIntent = null;
-    }
-
-    // ------------------------------------------------------------ pilule
-
-    private void goBasePill() {
-        h.removeCallbacks(pillBack);
-        setPill(alarm != null ? Pill.ALARM : media != null ? Pill.MEDIA : privacyOn() ? Pill.PRIVACY : Pill.IDLE);
-    }
-
-    private void setPill(Pill p) {
-        pill = p;
-        applyPill(true);
-    }
-
-    private Card expandable() {
-        if (alarm != null) return Card.ALARM;
-        if (media != null) return Card.MEDIA;
-        return Card.NONE;
-    }
-
-    private void onPillTap() {
-        if (cardMode != Card.NONE) { hideCard(); return; }
-        Card c = expandable();
-        if (pill == Pill.CHARGING) { goBasePill(); return; }
-        if (c != Card.NONE) showCard(c, true);
-        else if (privacyOn()) showPrivacyDetails();
-        else animateTo(curW + dp(16), curH + dp(4), (curH + dp(4)) / 2f, 160, () -> applyPill(true)); // petit rebond
-    }
-
-    private boolean isLandscape() {
-        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-    }
-
-    private boolean islandOff() { return isLandscape() || !prefs.getBoolean("enabled", true); }
-
-    /** largeur, hauteur, rayon de la pilule */
-    private float[] target(Pill p) {
-        float pillH = holeH + 2 * dp(prefs.getInt("pad", 5));
-        // Au repos : un simple cercle autour de la caméra (+ largeur réglable en option)
-        float idleW = Math.max(holeW + 2 * dp(prefs.getInt("pad", 5)), pillH) + dp(prefs.getInt("idle_extra", 0));
-        if (p == Pill.IDLE) return new float[]{idleW, pillH, pillH / 2f};
-        if (p == Pill.PRIVACY) return new float[]{idleW + dp(40), pillH, pillH / 2f};
-        float activeW = Math.max(idleW, dp(prefs.getInt("active_w", 200)));
-        return new float[]{activeW, pillH, pillH / 2f};
-    }
-
-    private void applyPill(boolean animate) {
+    private void refresh(boolean animate) {
         if (!attached) return;
-        boolean hideIdle = !prefs.getBoolean("always", true) && pill == Pill.IDLE;
-        boolean hidden = islandOff() || hideIdle;
+        boolean hidden = islandOff();
+        if (hidden && cardOpen) closeCard();
+
+        Kind k = currentKind();
+        boolean showsMessages = alert == Alert.MESSAGE && unreadTotal > 0;
+        boolean idle = !(alert == Alert.CHARGING || showsMessages || k != null || unreadTotal > 0);
 
         compactLeftImg.clearColorFilter();
-        boolean showCompact = true;
-        switch (pill) {
-            case MEDIA:
-                if (media != null && media.art != null) compactLeftImg.setImageBitmap(media.art);
-                else compactLeftImg.setImageResource(android.R.drawable.ic_media_play);
-                compactRightText.setVisibility(GONE);
-                compactBars.setVisibility(VISIBLE);
-                break;
-            case CHARGING:
-                compactRightText.setVisibility(VISIBLE);
-                compactBars.setVisibility(GONE);
-                break;
-            case ALARM:
-                if (alarm != null && alarm.icon != null) compactLeftImg.setImageDrawable(alarm.icon);
-                else compactLeftImg.setImageResource(android.R.drawable.ic_lock_idle_alarm);
-                compactLeftImg.setColorFilter(ORANGE);
-                compactRightText.setText(alarm == null ? "" : alarmValue(alarm));
-                compactRightText.setTextColor(ORANGE);
-                compactRightText.setVisibility(VISIBLE);
-                compactBars.setVisibility(GONE);
-                break;
-            default: showCompact = false;
+        compactRightText.setVisibility(GONE);
+        badgeText.setVisibility(GONE);
+        compactBars.setVisibility(GONE);
+        if (alert == Alert.CHARGING) {
+            compactLeftImg.setImageDrawable(new BoltDrawable(GREEN));
+            compactRightText.setText(alertPct + " %");
+            compactRightText.setTextColor(GREEN);
+            compactRightText.setVisibility(VISIBLE);
+        } else if (showsMessages || (k == null && unreadTotal > 0)) {
+            compactLeftImg.setImageDrawable(unreadIcon);
+            badgeText.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
+            badgeText.setVisibility(VISIBLE);
+        } else if (k == Kind.MUSIC) {
+            if (media.art != null) compactLeftImg.setImageBitmap(media.art);
+            else compactLeftImg.setImageDrawable(new Glyph(Glyph.PLAY, dp(22)));
+            compactBars.setVisibility(VISIBLE);
+        } else if (k == Kind.HEADSET) {
+            compactLeftImg.setImageDrawable(new HeadphonesDrawable(Color.WHITE));
+            compactRightText.setText(headset.level + " %");
+            compactRightText.setTextColor(headset.level <= 20 ? 0xFFFF453A : Color.WHITE);
+            compactRightText.setVisibility(VISIBLE);
+        } else if (k == Kind.DOWNLOAD) {
+            compactLeftImg.setImageDrawable(download.icon);
+            compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
+            compactRightText.setTextColor(Color.WHITE);
+            compactRightText.setVisibility(VISIBLE);
         }
-        // point caméra / micro
-        boolean dot = privacyOn();
-        dotBg.setColor(privCam ? GREEN : ORANGE);
-        privacyDot.setVisibility(dot ? VISIBLE : GONE);
-        compactLayer.setPadding(dp(8), 0, dot ? dp(26) : dp(12), 0);
-        if (dot && dotPulse == null) {
-            dotPulse = ValueAnimator.ofFloat(1f, 0.45f);
-            dotPulse.setDuration(900);
-            dotPulse.setRepeatMode(ValueAnimator.REVERSE);
-            dotPulse.setRepeatCount(ValueAnimator.INFINITE);
-            dotPulse.addUpdateListener(a -> privacyDot.setAlpha((float) a.getAnimatedValue()));
-            dotPulse.start();
-        } else if (!dot && dotPulse != null) { dotPulse.cancel(); dotPulse = null; }
-        if (showCompact) {
+
+        if (!idle) {
             compactLayer.setVisibility(VISIBLE);
             compactLayer.animate().alpha(1f).setStartDelay(animate ? 120 : 0).setDuration(animate ? 180 : 0).start();
         } else if (compactLayer.getVisibility() == VISIBLE) {
@@ -573,14 +566,205 @@ public class IslandView extends FrameLayout {
                     .withEndAction(() -> { if (compactLayer.getAlpha() == 0f) compactLayer.setVisibility(GONE); }).start();
         }
 
-        if (hidden) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        boolean invisible = hidden || (idle && !prefs.getBoolean("always", true));
+        if (invisible) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        setAlpha(hidden ? 0f : 1f);
+        setAlpha(invisible ? 0f : 1f);
 
-        float[] t = target(pill);
+        float[] t = target(!idle);
         if (animate) animateTo(t[0], t[1], t[2], 420, null);
         else { if (anim != null) anim.cancel(); curW = t[0]; curH = t[1]; curR = t[2]; pushLayout(); }
         compactBars.setPlaying(media != null && media.playing);
+
+        // la vue agrandie suit l'info courante ; elle se ferme si son info disparaît
+        if (cardOpen) {
+            if (k == null) closeCard();
+            else if (k != cardKind) bindCard(k, true);
+            else bindDots();
+        }
+    }
+
+    // ------------------------------------------------------------ gestes
+
+    private void onPillTap() {
+        if (cardOpen) { closeCard(); return; }
+        if (currentKind() != null) openCard();
+        else animateTo(curW + dp(12), curH + dp(3), (curH + dp(3)) / 2f, 160, () -> refresh(true)); // petit rebond
+    }
+
+    private boolean onSwipe(float vx, float vy) {
+        if (Math.abs(vx) > Math.abs(vy) && Math.abs(vx) > 500) {
+            cycle(vx < 0 ? 1 : -1);
+            return true;
+        }
+        if (vy > 400 && Math.abs(vy) > Math.abs(vx)) {      // vers le bas : volet de notifications
+            closeCard();
+            Edition.openShade(getContext());
+            return true;
+        }
+        if (vy < -400 && cardOpen) { closeCard(); return true; }
+        return false;
+    }
+
+    /** Passe à l'info suivante / précédente, en boucle. Rien s'il n'y a qu'une seule info. */
+    private void cycle(int dir) {
+        List<Kind> a = available();
+        if (a.size() < 2) return;
+        Kind cur = currentKind();
+        int i = Math.max(0, a.indexOf(cur));
+        selected = a.get((i + dir + a.size()) % a.size());
+        h.removeCallbacks(endAlert);
+        alert = Alert.NONE;
+        haptic();
+        refresh(true);
+        if (cardOpen) scheduleCollapse();
+    }
+
+    /** Appui long : ouvre l'application concernée. */
+    private void openCurrentApp() {
+        haptic();
+        Context c = getContext();
+        try {
+            if (alert == Alert.CHARGING) { startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return; }
+            Kind k = currentKind();
+            if ((alert == Alert.MESSAGE || k == null) && unreadPkg != null) { launch(unreadPkg); return; }
+            if (k == Kind.MUSIC) {
+                if (media.controller != null && media.controller.getSessionActivity() != null) sendPending(media.controller.getSessionActivity());
+                else if (media.pkg != null) launch(media.pkg);
+            } else if (k == Kind.DOWNLOAD) {
+                if (download.content != null) sendPending(download.content); else launch(download.pkg);
+            } else if (k == Kind.HEADSET) {
+                startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            }
+        } catch (Exception ignored) { }
+        closeCard();
+    }
+
+    private void launch(String pkg) {
+        Intent i = getContext().getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i != null) startActivity(i);
+    }
+
+    private void startActivity(Intent i) {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+    }
+
+    // ------------------------------------------------------------ vue agrandie
+
+    private void openCard() {
+        Kind k = currentKind();
+        if (k == null || islandOff() || !cardAttached) return;
+        haptic();
+        h.removeCallbacks(endAlert);
+        alert = Alert.NONE;
+        cardOpen = true;
+        bindCard(k, false);
+        cardLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        layoutCard();
+        card.animate().cancel();
+        card.setVisibility(VISIBLE);
+        card.setPivotX(pillCx() - cardLp.x);
+        card.setPivotY(0);
+        card.setScaleX(0.35f);
+        card.setScaleY(0.2f);
+        card.setTranslationY(-dp(14));
+        card.setAlpha(0f);
+        card.animate().scaleX(1f).scaleY(1f).translationY(0).alpha(1f)
+                .setStartDelay(0).setDuration(420).setInterpolator(new OvershootInterpolator(1.05f)).withEndAction(null).start();
+        float[] t = target(true);
+        animateTo(t[0] + dp(10), t[1] + dp(2), (t[1] + dp(2)) / 2f, 140, () -> refresh(true));
+        updateScrim();
+        scheduleCollapse();
+    }
+
+    private void scheduleCollapse() {
+        h.removeCallbacks(collapse);
+        if (cardOpen) h.postDelayed(collapse, COLLAPSE_MS);
+    }
+
+    private void bindCard(Kind k, boolean crossfade) {
+        cardKind = k;
+        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer : downloadLayer;
+        if (k == Kind.MUSIC) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
+        if (k == Kind.HEADSET) bindHeadset();
+        if (k == Kind.DOWNLOAD) bindDownload();
+        for (View v : cardLayers()) {
+            if (v == show) {
+                v.setVisibility(VISIBLE);
+                if (crossfade) { v.setAlpha(0f); v.setTranslationX(dp(24)); v.animate().alpha(1f).translationX(0).setDuration(220).start(); }
+                else { v.setAlpha(0f); v.animate().alpha(1f).setStartDelay(80).setDuration(200).start(); }
+            } else v.setVisibility(GONE);
+        }
+        bindDots();
+    }
+
+    private void bindDots() {
+        List<Kind> a = available();
+        dots.removeAllViews();
+        dots.setVisibility(a.size() > 1 ? VISIBLE : GONE);
+        if (a.size() < 2) return;
+        for (Kind k : a) {
+            View d = new View(getContext());
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(k == cardKind ? Color.WHITE : 0xFF48484A);
+            d.setBackground(g);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(6), dp(6));
+            p.leftMargin = p.rightMargin = dp(3);
+            dots.addView(d, p);
+        }
+    }
+
+    private void closeCard() {
+        h.removeCallbacks(collapse);
+        h.removeCallbacks(tick);
+        if (!cardOpen) return;
+        cardOpen = false;
+        updateScrim();
+        cardLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        if (cardAttached) { try { wm.updateViewLayout(card, cardLp); } catch (Exception ignored) { } }
+        card.animate().cancel();
+        card.setPivotX(pillCx() - cardLp.x);
+        card.animate().scaleX(0.5f).scaleY(0.3f).translationY(-dp(14)).alpha(0f)
+                .setStartDelay(0).setDuration(220).setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> { if (!cardOpen) card.setVisibility(GONE); }).start();
+    }
+
+    private void layoutCard() {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        float pillH = target(false)[1];
+        cardLp.width = screenW - 2 * dp(10);
+        cardLp.x = (screenW - cardLp.width) / 2;
+        cardLp.y = Math.round(pillY() + pillH + dp(8)); // détachée de la pilule
+        if (cardAttached) { try { wm.updateViewLayout(card, cardLp); } catch (Exception ignored) { } }
+    }
+
+    private void updateScrim() {
+        boolean want = cardOpen && !islandOff();
+        if (want == scrimOn || !scrimAttached) return;
+        scrimOn = want;
+        if (want) {
+            scrimLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            scrimLp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            scrimLp.height = WindowManager.LayoutParams.MATCH_PARENT;
+        } else {
+            scrimLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            scrimLp.width = 1;
+            scrimLp.height = 1;
+        }
+        try { wm.updateViewLayout(scrim, scrimLp); } catch (Exception ignored) { }
+    }
+
+    // ------------------------------------------------------------ pilule : géométrie
+
+    /** largeur, hauteur, rayon : repliée au maximum autour de la caméra au repos */
+    private float[] target(boolean active) {
+        float pillH = holeH + 2 * dp(prefs.getInt("pad", 5));
+        float idleW = Math.max(holeW + 2 * dp(prefs.getInt("pad", 5)), pillH) + dp(prefs.getInt("idle_extra", 0));
+        if (!active) return new float[]{idleW, pillH, pillH / 2f};
+        float activeW = Math.max(idleW, dp(prefs.getInt("active_w", 160)));
+        return new float[]{activeW, pillH, pillH / 2f};
     }
 
     private void animateTo(float w, float hgt, float r, long dur, Runnable end) {
@@ -632,7 +816,7 @@ public class IslandView extends FrameLayout {
             holeW = hole.width();
             holeTop = Math.max(0, hole.top - pad);
             if (holeH > dp(44)) holeH = dp(30);
-            if (holeW > dp(60)) holeW = holeH; // découpe déclarée trop large : on reste sur le trou
+            if (holeW > dp(60)) holeW = holeH;
         } else {
             holeCx = screenW / 2;
             holeH = dp(26);
@@ -641,176 +825,60 @@ public class IslandView extends FrameLayout {
         }
     }
 
-    // ------------------------------------------------------------ carte flottante
-
-    private void layoutCard() {
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        float pillH = target(Pill.IDLE)[1];
-        cardLp.width = screenW - 2 * dp(10);
-        cardLp.x = (screenW - cardLp.width) / 2;
-        cardLp.y = Math.round(pillY() + pillH + dp(8)); // détachée de la pilule
-        if (cardAttached) { try { wm.updateViewLayout(card, cardLp); } catch (Exception ignored) { } }
-    }
-
-    private void showCard(Card c, boolean byUser) {
-        if (c == Card.NONE || islandOff() || !cardAttached) return;
-        if (c == Card.NOTIF || byUser) haptic();
-        boolean wasHidden = cardMode == Card.NONE;
-        cardMode = c;
-        userExpanded = byUser;
-        View show = c == Card.NOTIF ? notifLayer : c == Card.MEDIA ? mediaLayer : alarmLayer;
-        if (c == Card.MEDIA) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
-        if (c == Card.ALARM) bindAlarm();
-        for (View v : cardLayers()) {
-            if (v == show) { v.setVisibility(VISIBLE); v.setAlpha(0f); v.animate().alpha(1f).setStartDelay(wasHidden ? 80 : 0).setDuration(200).start(); }
-            else v.setVisibility(GONE);
-        }
-        h.removeCallbacks(hideCardRunnable);
-        if (c == Card.MEDIA || (c == Card.ALARM && byUser)) h.postDelayed(hideCardRunnable, 15000);
-        else if (c == Card.NOTIF && byUser) h.postDelayed(hideCardRunnable, 8000);
-
-        cardLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        layoutCard();
-        card.animate().cancel();
-        if (wasHidden) {
-            // la carte "sort" de la pilule : départ réduit, centré sous la caméra
-            card.setVisibility(VISIBLE);
-            card.setPivotX(pillCx() - cardLp.x);
-            card.setPivotY(0);
-            card.setScaleX(0.35f);
-            card.setScaleY(0.2f);
-            card.setTranslationY(-dp(14));
-            card.setAlpha(0f);
-            card.animate().scaleX(1f).scaleY(1f).translationY(0).alpha(1f)
-                    .setStartDelay(0).setDuration(420).setInterpolator(new OvershootInterpolator(1.05f)).withEndAction(null).start();
-            // petite pulsation de la pilule
-            float[] t = target(pill);
-            animateTo(t[0] + dp(10), t[1] + dp(2), (t[1] + dp(2)) / 2f, 140, () -> applyPill(true));
-        }
-        updateScrim();
-    }
-
-    private void hideCard() {
-        h.removeCallbacks(hideCardRunnable);
-        h.removeCallbacks(tick);
-        if (cardMode == Card.NONE) return;
-        cardMode = Card.NONE;
-        userExpanded = false;
-        updateScrim();
-        cardLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        if (cardAttached) { try { wm.updateViewLayout(card, cardLp); } catch (Exception ignored) { } }
-        card.animate().cancel();
-        card.setPivotX(pillCx() - cardLp.x);
-        card.animate().scaleX(0.5f).scaleY(0.3f).translationY(-dp(14)).alpha(0f)
-                .setStartDelay(0).setDuration(220).setInterpolator(new DecelerateInterpolator())
-                .withEndAction(() -> { if (cardMode == Card.NONE) card.setVisibility(GONE); }).start();
-    }
-
-    private void onCardTap() {
-        switch (cardMode) {
-            case NOTIF:
-                if (notifIntent != null) sendPending(notifIntent);
-                hideCard();
-                break;
-            case MEDIA: // ouvre l'appli de musique
-                if (media != null && media.controller != null && media.controller.getSessionActivity() != null)
-                    sendPending(media.controller.getSessionActivity());
-                hideCard();
-                break;
-            default: break;
-        }
-    }
-
-    private void updateScrim() {
-        boolean want = userExpanded && cardMode != Card.NONE && !islandOff();
-        if (want == scrimOn || !scrimAttached) return;
-        scrimOn = want;
-        if (want) {
-            scrimLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            scrimLp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            scrimLp.height = WindowManager.LayoutParams.MATCH_PARENT;
-        } else {
-            scrimLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            scrimLp.width = 1;
-            scrimLp.height = 1;
-        }
-        try { wm.updateViewLayout(scrim, scrimLp); } catch (Exception ignored) { }
-    }
-
     // ------------------------------------------------------------ contenus
-
-    private void bindCharging(boolean plugged, int pct) {
-        compactLeftImg.setImageDrawable(new BoltDrawable(plugged ? 0xFF30D158 : 0xFF8E8E93));
-        compactRightText.setText(pct + " %");
-        compactRightText.setTextColor(plugged ? 0xFF30D158 : (pct <= 20 ? 0xFFFF453A : Color.WHITE));
-    }
 
     private void bindMedia() {
         if (media == null) return;
         mediaTitle.setText(media.title);
         mediaArtist.setText(media.artist == null ? "" : media.artist);
-        if (media.art != null) { mediaArt.setImageBitmap(media.art); if (pill == Pill.MEDIA) compactLeftImg.setImageBitmap(media.art); }
-        else mediaArt.setImageResource(android.R.drawable.ic_media_play);
+        if (media.art != null) mediaArt.setImageBitmap(media.art);
+        else mediaArt.setImageDrawable(new Glyph(Glyph.PLAY, dp(40)));
         btnPlay.setImageDrawable(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(34)));
         int accent = accentOf(media.art);
         compactBars.setColor(accent);
         mediaBars.setColor(accent);
         compactBars.setPlaying(media.playing);
         mediaBars.setPlaying(media.playing);
+        mediaSeek.setVisibility(media.controller != null && media.duration > 0 ? VISIBLE : GONE);
         updateProgress();
     }
 
-    private void bindAlarm() {
-        Live l = alarm;
-        if (l == null) return;
-        alarmTitle.setText(l.title == null ? "Alarme" : l.title);
-        alarmTime.setText(alarmValue(l));
-        if (l.icon != null) alarmIcon.setImageDrawable(l.icon);
-        else alarmIcon.setImageResource(android.R.drawable.ic_lock_idle_alarm);
-        alarmActions.removeAllViews();
-        int n = Math.min(3, l.actions.size());
-        for (int i = 0; i < n; i++) {
-            Live.Action a = l.actions.get(i);
-            TextView b = text(getContext(), 14, i == 0 ? Color.BLACK : Color.WHITE, true);
-            b.setText(a.title);
-            b.setGravity(Gravity.CENTER);
-            GradientDrawable pillBg = new GradientDrawable();
-            pillBg.setCornerRadius(dp(21));
-            pillBg.setColor(i == 0 ? ORANGE : 0xFF2C2C2E);
-            b.setBackground(pillBg);
-            b.setOnClickListener(v -> { haptic(); if (a.pi != null) sendPending(a.pi); else clearAlarm(null); });
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -1, 1f);
-            if (i > 0) blp.leftMargin = dp(8);
-            alarmActions.addView(b, blp);
-        }
-        alarmActions.setVisibility(n == 0 ? GONE : VISIBLE);
+    private void bindHeadset() {
+        if (headset == null) return;
+        headsetName.setText(headset.name == null ? "Écouteurs" : headset.name);
+        headsetLevel.setText(headset.level + " %");
+        headsetLevel.setTextColor(headset.level <= 20 ? 0xFFFF453A : GREEN);
+        headsetBar.setProgress(headset.level * 10);
+        headsetBar.setProgressTintList(ColorStateList.valueOf(headset.level <= 20 ? 0xFFFF453A : GREEN));
     }
 
-    private static final java.util.regex.Pattern TIME = java.util.regex.Pattern.compile("\\d{1,2}(:\\d{2}){1,2}");
-
-    private static String alarmValue(Live l) {
-        for (String s : new String[]{l.shortText, l.text, l.title, l.subText}) {
-            if (s == null) continue;
-            java.util.regex.Matcher m = TIME.matcher(s);
-            if (m.find()) return m.group();
-        }
-        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
+    private void bindDownload() {
+        if (download == null) return;
+        downloadIcon.setImageDrawable(download.icon);
+        downloadApp.setText("Téléchargement · " + download.appName);
+        boolean ind = download.indeterminate || download.max <= 0;
+        downloadBar.setIndeterminate(ind);
+        downloadPct.setText(ind ? "" : pct(download) + " %");
+        if (!ind) downloadBar.setProgress(pct(download) * 10);
     }
+
+    private static int pct(Download d) { return d.max <= 0 ? 0 : Math.max(0, Math.min(100, d.progress * 100 / d.max)); }
 
     private void updateProgress() {
-        if (media == null || media.controller == null || media.duration <= 0) { mediaProgress.setProgress(0); return; }
+        if (seeking || media == null || media.controller == null || media.duration <= 0) return;
         PlaybackState ps = media.controller.getPlaybackState();
         if (ps == null) return;
         long pos = ps.getPosition();
         if (ps.getState() == PlaybackState.STATE_PLAYING) {
             pos += (long) ((SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime()) * ps.getPlaybackSpeed());
         }
-        mediaProgress.setProgress((int) Math.max(0, Math.min(1000, pos * 1000 / media.duration)));
+        mediaSeek.setProgress((int) Math.max(0, Math.min(1000, pos * 1000 / media.duration)));
     }
 
     private void transport(int which) {
         if (media == null) return;
         haptic();
+        scheduleCollapse();
         if (media.controller == null) { // version Lite : touches multimédia envoyées à l'appli audio active
             int code = which == 0 ? android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
                      : which == 2 ? android.view.KeyEvent.KEYCODE_MEDIA_NEXT
@@ -819,16 +887,12 @@ public class IslandView extends FrameLayout {
             am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code));
             am.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code));
             if (which == 1) { media.playing = !media.playing; bindMedia(); }
-            h.removeCallbacks(hideCardRunnable);
-            h.postDelayed(hideCardRunnable, 15000);
             return;
         }
         MediaController.TransportControls tc = media.controller.getTransportControls();
         if (which == 0) tc.skipToPrevious();
         else if (which == 2) tc.skipToNext();
         else if (media.playing) tc.pause(); else tc.play();
-        h.removeCallbacks(hideCardRunnable);
-        h.postDelayed(hideCardRunnable, 15000);
     }
 
     private void sendPending(PendingIntent pi) {
@@ -861,6 +925,15 @@ public class IslandView extends FrameLayout {
 
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private ProgressBar hbar(Context c) {
+        ProgressBar b = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+        b.setMax(1000);
+        b.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        b.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF3A3A3C));
+        b.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
+        return b;
     }
 
     private static TextView text(Context c, int sp, int color, boolean bold) {
@@ -929,22 +1002,23 @@ public class IslandView extends FrameLayout {
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
-            android.graphics.Path path = new android.graphics.Path();
             switch (type) {
-                case PLAY:
+                case PLAY: {
+                    android.graphics.Path path = new android.graphics.Path();
                     path.moveTo(x + s * 0.22f, y + s * 0.10f);
                     path.lineTo(x + s * 0.90f, y + s * 0.50f);
                     path.lineTo(x + s * 0.22f, y + s * 0.90f);
                     path.close();
                     c.drawPath(path, p);
                     break;
+                }
                 case PAUSE: {
                     float r = s * 0.06f;
                     c.drawRoundRect(x + s * 0.20f, y + s * 0.12f, x + s * 0.40f, y + s * 0.88f, r, r, p);
                     c.drawRoundRect(x + s * 0.60f, y + s * 0.12f, x + s * 0.80f, y + s * 0.88f, r, r, p);
                     break;
                 }
-                default: { // deux triangles accolés, vers la gauche (PREV) ou la droite (NEXT)
+                default: {
                     boolean next = type == NEXT;
                     float[][] tris = {{0.04f, 0.50f}, {0.48f, 0.94f}};
                     for (float[] t : tris) {
@@ -970,6 +1044,29 @@ public class IslandView extends FrameLayout {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return size; }
         @Override public int getIntrinsicHeight() { return size; }
+    }
+
+    /** Casque / écouteurs. */
+    static class HeadphonesDrawable extends Drawable {
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        HeadphonesDrawable(int color) {
+            stroke.setColor(color); stroke.setStyle(Paint.Style.STROKE); stroke.setStrokeCap(Paint.Cap.ROUND);
+            fill.setColor(color);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
+            stroke.setStrokeWidth(s * 0.10f);
+            c.drawArc(new RectF(x + s * 0.12f, y + s * 0.12f, x + s * 0.88f, y + s * 0.88f), 180, 180, false, stroke);
+            float r = s * 0.08f;
+            c.drawRoundRect(x + s * 0.08f, y + s * 0.50f, x + s * 0.32f, y + s * 0.90f, r, r, fill);
+            c.drawRoundRect(x + s * 0.68f, y + s * 0.50f, x + s * 0.92f, y + s * 0.90f, r, r, fill);
+        }
+        @Override public void setAlpha(int a) { stroke.setAlpha(a); fill.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { stroke.setColorFilter(cf); fill.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
     }
 
     /** Éclair de charge. */

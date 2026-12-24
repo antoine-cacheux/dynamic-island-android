@@ -27,7 +27,7 @@ import android.view.WindowManager;
 public class LiteService extends Service {
     static LiteService instance;
     IslandView island;
-    private PrivacyMonitor privacy;
+    private HeadsetMonitor headset;
     private AudioManager am;
     private final Handler h = new Handler(Looper.getMainLooper());
     private long lastAudio;
@@ -42,8 +42,7 @@ public class LiteService extends Service {
         @Override public void onReceive(Context c, Intent i) {
             if (island == null) return;
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-            island.showCharging(Intent.ACTION_POWER_CONNECTED.equals(i.getAction()),
-                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
+            island.showCharging(true, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
         }
     };
 
@@ -75,12 +74,9 @@ public class LiteService extends Service {
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         island = new IslandView(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         try { island.attach(); } catch (Exception e) { stopSelf(); return; }
-        IntentFilter f = new IntentFilter();
-        f.addAction(Intent.ACTION_POWER_CONNECTED);
-        f.addAction(Intent.ACTION_POWER_DISCONNECTED);
-        registerReceiver(powerReceiver, f);
-        privacy = new PrivacyMonitor(this);
-        privacy.start();
+        registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
+        headset = new HeadsetMonitor(this);
+        headset.start();
         h.post(audioPoll);
     }
 
@@ -111,7 +107,7 @@ public class LiteService extends Service {
     @Override public void onDestroy() {
         h.removeCallbacksAndMessages(null);
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
-        if (privacy != null) privacy.stop();
+        if (headset != null) headset.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;
