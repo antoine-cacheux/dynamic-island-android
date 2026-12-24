@@ -26,24 +26,25 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private LinearLayout root;
     private TextView mediaStatus, btStatus;
+    Palette pal;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        getWindow().setStatusBarColor(Color.WHITE);
-        getWindow().setNavigationBarColor(Color.WHITE);
-        // Icônes de la barre d'état en foncé : on voit la 4G, l'heure… autour de l'île
+        // Couleurs Material You du téléphone (palette du fond d'écran + mode clair / sombre)
+        pal = Palette.forSettings(this);
+        getWindow().getDecorView().setBackgroundColor(pal.background);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
         getWindow().getDecorView().post(() -> {
             android.view.WindowInsetsController c = getWindow().getInsetsController();
-            if (c != null) c.setSystemBarsAppearance(
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (c != null) c.setSystemBarsAppearance(pal.dark ? 0 : light, light);
         });
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Color.WHITE);
+        sv.setBackgroundColor(pal.background);
         sv.setFitsSystemWindows(true);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -51,10 +52,10 @@ public class MainActivity extends Activity {
         sv.addView(root);
         setContentView(sv);
 
-        TextView title = label(Edition.TITLE, 30, Color.BLACK);
+        TextView title = label(Edition.TITLE, 30, pal.onSurface);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
-        root.addView(label("Une île dynamique autour de la caméra de ton Pixel.", 14, 0xFF6C6C70));
+        root.addView(label("Une île dynamique autour de la caméra de ton Pixel.", 14, pal.onSurfaceVariant));
 
         header("Configuration");
         java.util.List<View> steps = new java.util.ArrayList<>(java.util.Arrays.asList(Edition.setupSteps(this)));
@@ -73,6 +74,7 @@ public class MainActivity extends Activity {
         fx.add(toggle("Batterie des écouteurs", "headset", true));
         fx.add(toggle("Mise en charge", "charging", true));
         fx.add(toggle("Masquer en plein écran (vidéo, jeu)", "hide_fullscreen", true));
+        fx.add(toggle("Couleurs du thème dans la vue agrandie", "island_theme", true));
         fx.add(toggle("Retour haptique", "haptics", true));
         card(fx.toArray(new View[0]));
 
@@ -82,7 +84,8 @@ public class MainActivity extends Activity {
             slider("Largeur en mode actif", "active_w", 160, 80, 360, " dp", this::previewActive),
             slider("Marge autour de la caméra", "pad", 5, 0, 16, " dp", null),
             slider("Décalage horizontal", "off_x", 0, -40, 40, " dp", null),
-            slider("Décalage vertical", "off_y", 0, -20, 30, " dp", null)
+            slider("Décalage vertical", "off_y", 0, -20, 30, " dp", null),
+            toggle("Fond clair pendant les réglages (mieux voir l'île en mode sombre)", "force_light", false)
         );
 
         header("Tester");
@@ -107,11 +110,11 @@ public class MainActivity extends Activity {
 
 
 
-        mediaStatus = label("", 13, 0xFF6C6C70);
+        mediaStatus = label("", 13, pal.onSurfaceVariant);
         mediaStatus.setPadding(0, dp(12), 0, 0);
         root.addView(mediaStatus);
 
-        TextView help = label("\n" + Edition.help(), 13, 0xFF6C6C70);
+        TextView help = label("\n" + Edition.help(), 13, pal.onSurfaceVariant);
         root.addView(help);
 
     }
@@ -162,7 +165,7 @@ public class MainActivity extends Activity {
 
     void status(TextView t, boolean ok) {
         t.setText(ok ? "✓ Activé" : "● À faire");
-        t.setTextColor(ok ? 0xFF248A3D : 0xFFC93400);
+        t.setTextColor(ok ? pal.good : pal.error);
     }
 
     interface Sink { void take(TextView t); }
@@ -173,11 +176,11 @@ public class MainActivity extends Activity {
         v.setPadding(0, dp(8), 0, dp(12));
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = label(n + ". " + title, 16, Color.BLACK);
+        TextView t = label(n + ". " + title, 16, pal.onSurface);
         top.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (statusSink != null) { TextView st = label("", 13, 0xFF6C6C70); top.addView(st); statusSink.take(st); }
+        if (statusSink != null) { TextView st = label("", 13, pal.onSurfaceVariant); top.addView(st); statusSink.take(st); }
         v.addView(top);
-        v.addView(label(desc, 13, 0xFF6C6C70));
+        v.addView(label(desc, 13, pal.onSurfaceVariant));
         Button b = button(btn, l);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.topMargin = dp(8);
@@ -188,11 +191,20 @@ public class MainActivity extends Activity {
     private View toggle(String text, String key, boolean def) {
         Switch s = new Switch(this);
         s.setText(text);
-        s.setTextColor(Color.BLACK);
+        s.setTextColor(pal.onSurface);
+        android.content.res.ColorStateList thumb = new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{pal.onPrimary, pal.outline});
+        android.content.res.ColorStateList track = new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{pal.primary, pal.background});
+        s.setThumbTintList(thumb);
+        s.setTrackTintList(track);
         s.setTextSize(15);
         s.setChecked(prefs.getBoolean(key, def));
         s.setPadding(0, dp(10), 0, dp(10));
-        s.setOnCheckedChangeListener((c, on) -> prefs.edit().putBoolean(key, on).apply());
+        s.setOnCheckedChangeListener((c, on) -> {
+            prefs.edit().putBoolean(key, on).apply();
+            if (key.equals("force_light")) recreate(); // recolore l'écran
+        });
         return s;
     }
 
@@ -200,10 +212,13 @@ public class MainActivity extends Activity {
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(0, dp(6), 0, dp(6));
-        TextView t = label("", 15, Color.BLACK);
+        TextView t = label("", 15, pal.onSurface);
         int cur = prefs.getInt(key, def);
         t.setText(text + " : " + cur + unit);
         SeekBar sb = new SeekBar(this);
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(pal.primary));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(pal.primary));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(pal.outline));
         sb.setMax(max - min);
         sb.setProgress(cur - min);
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -222,7 +237,7 @@ public class MainActivity extends Activity {
     }
 
     private void header(String s) {
-        TextView t = label(s.toUpperCase(), 12, 0xFF6C6C70);
+        TextView t = label(s.toUpperCase(), 12, pal.onSurfaceVariant);
         t.setPadding(dp(4), dp(24), 0, dp(8));
         root.addView(t);
     }
@@ -232,8 +247,8 @@ public class MainActivity extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(8), dp(16), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFF2F2F7);
-        bg.setCornerRadius(dp(18));
+        bg.setColor(pal.surface);
+        bg.setCornerRadius(dp(24));
         c.setBackground(bg);
         for (View ch : children) c.addView(ch);
         root.addView(c);
@@ -243,10 +258,10 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
+        b.setTextColor(pal.onPrimary);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF0A84FF);
-        bg.setCornerRadius(dp(14));
+        bg.setColor(pal.primary);
+        bg.setCornerRadius(dp(24)); // bouton plein Material 3, bords entièrement arrondis
         b.setBackground(bg);
         b.setOnClickListener(l);
         return b;

@@ -136,6 +136,10 @@ public class IslandView extends FrameLayout {
     private final ProgressBar downloadBar;
 
     private final LinearLayout dots;
+    private final GradientDrawable cbg = new GradientDrawable();
+    // couleurs de la vue agrandie (Material You si activé, sinon noir et blanc)
+    private int cSurface = Color.BLACK, cOutline = 0xFF2C2C2E, cAccent = Color.WHITE,
+            cText = Color.WHITE, cTextVar = 0xFF8E8E93, cDotOff = 0xFF48484A, cTrack = 0xFF3A3A3C;
 
     // ---- couche invisible : un toucher ailleurs replie la vue agrandie
     private final View scrim;
@@ -164,7 +168,7 @@ public class IslandView extends FrameLayout {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (p, k) -> { computeGeometry(); refresh(false); layoutCard(); };
+            (p, k) -> { if ("island_theme".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); };
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { updateLocked(); }
@@ -233,10 +237,7 @@ public class IslandView extends FrameLayout {
 
         // ================= vue agrandie =================
         card = new CardView(ctx);
-        GradientDrawable cbg = new GradientDrawable();
-        cbg.setColor(Color.BLACK);
         cbg.setCornerRadius(dp(30));
-        cbg.setStroke(Math.max(1, dp(1) / 2), 0xFF2C2C2E);
         card.setBackground(cbg);
         card.setClipToOutline(true);
         card.setOutlineProvider(new ViewOutlineProvider() {
@@ -358,6 +359,30 @@ public class IslandView extends FrameLayout {
         scrimLp = overlayParams(1, 1);
         scrimLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         scrimLp.setTitle("DynamicIslandScrim");
+        applyTheme();
+    }
+
+    /** Couleurs de la vue agrandie : thème Material You du téléphone (relu à chaque ouverture). */
+    private void applyTheme() {
+        if (prefs.getBoolean("island_theme", true)) {
+            Palette p = Palette.of(getContext());
+            cSurface = p.islandSurface; cOutline = p.islandOutline; cAccent = p.islandAccent;
+            cText = p.islandText; cTextVar = p.islandTextVariant; cDotOff = p.islandDotOff; cTrack = p.islandOutline;
+        } else {
+            cSurface = Color.BLACK; cOutline = 0xFF2C2C2E; cAccent = Color.WHITE;
+            cText = Color.WHITE; cTextVar = 0xFF8E8E93; cDotOff = 0xFF48484A; cTrack = 0xFF3A3A3C;
+        }
+        cbg.setColor(cSurface);
+        cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
+        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
+        mediaArtist.setTextColor(cTextVar);
+        mediaSeek.setProgressTintList(ColorStateList.valueOf(cAccent));
+        mediaSeek.setThumbTintList(ColorStateList.valueOf(cAccent));
+        mediaSeek.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
+        for (ProgressBar b : new ProgressBar[]{headsetBar, downloadBar}) b.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
+        downloadBar.setProgressTintList(ColorStateList.valueOf(cAccent));
+        downloadBar.setIndeterminateTintList(ColorStateList.valueOf(cAccent));
+        bindDots();
     }
 
     /** Carte qui relance le repli de 5 s à chaque interaction et gère les balayages, même sur ses boutons. */
@@ -432,6 +457,7 @@ public class IslandView extends FrameLayout {
     }
 
     void onConfigChanged() {
+        applyTheme();
         computeGeometry();
         refresh(false);
         layoutCard();
@@ -678,6 +704,7 @@ public class IslandView extends FrameLayout {
         h.removeCallbacks(endAlert);
         alert = Alert.NONE;
         cardOpen = true;
+        applyTheme();
         bindCard(k, false);
         cardLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         layoutCard();
@@ -727,7 +754,7 @@ public class IslandView extends FrameLayout {
             View d = new View(getContext());
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
-            g.setColor(k == cardKind ? Color.WHITE : 0xFF48484A);
+            g.setColor(k == cardKind ? cAccent : cDotOff);
             d.setBackground(g);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(6), dp(6));
             p.leftMargin = p.rightMargin = dp(3);
@@ -853,7 +880,7 @@ public class IslandView extends FrameLayout {
         if (media.art != null) mediaArt.setImageBitmap(media.art);
         else mediaArt.setImageDrawable(new Glyph(Glyph.PLAY, dp(40)));
         btnPlay.setImageDrawable(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(34)));
-        int accent = accentOf(media.art);
+        int accent = media.art != null ? accentOf(media.art) : cAccent;
         compactBars.setColor(accent);
         mediaBars.setColor(accent);
         compactBars.setPlaying(media.playing);

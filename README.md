@@ -24,6 +24,9 @@ La vue agrandie se replie après **5 s** sans interaction.
 ## Jamais affiché
 Alertes caméra / micro, appels, agenda, activités en direct d'Android (minuteurs, livraisons…). La pilule est masquée quand le téléphone est **verrouillé**, en **plein écran** (vidéo, jeu) et en paysage.
 
+## Thème
+L'appli suit le thème **Material You** du téléphone : couleurs tirées du fond d'écran / de la palette choisie dans *Fond d'écran et style*, et mode clair / sombre. La vue agrandie de l'île reste sombre (elle prolonge la pilule noire) mais prend la couleur d'accent du thème ; on peut revenir au noir et blanc dans les réglages.
+
 ## Permissions
 | Permission | Usage |
 |---|---|
@@ -54,4 +57,5 @@ gradle assembleRelease
 - `NotifListener` — sessions média, téléchargements, nombre de messages non lus (lecture seule).
 - `HeadsetMonitor` — batterie des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.
+- `Palette` — couleurs Material You (teintes système d'Android 12+).
 - `Edition` — étapes d'installation et liens avec les services.
