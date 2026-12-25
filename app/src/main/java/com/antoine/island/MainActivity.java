@@ -72,10 +72,9 @@ public class MainActivity extends Activity {
         fx.add(toggle("Toujours visible au repos (petit cercle autour de la caméra)", "always", true));
         fx.add(toggle("Musique et vidéo", "media", true));
         fx.add(toggle("Nouveaux messages (icône + nombre 3 s, sans contenu)", "messages", true));
-        fx.add(toggle("Téléchargements", "downloads", true));
         fx.add(toggle("Batterie des écouteurs", "headset", true));
         fx.add(toggle("Mise en charge", "charging", true));
-        fx.add(toggle("Batterie du téléphone (faible à 20 % / 10 %, chargé)", "phone_battery", true));
+        fx.add(toggle("Batterie du téléphone (faible à 20 % / 10 %)", "phone_battery", true));
         fx.add(toggle("Lampe torche allumée", "torch", true));
         fx.add(toggle("Masquer en plein écran (vidéo, jeu)", "hide_fullscreen", true));
         fx.add(toggle("Réduire l'île quand le volet de notifications est ouvert", "shrink_shade", true));
@@ -129,14 +128,11 @@ public class MainActivity extends Activity {
         testGrid(
             "Message", (Runnable) () -> island().notifyMessage(getPackageName(), getDrawable(R.drawable.ic_launcher), 3),
             "Mise en charge", (Runnable) () -> island().showCharging(true, batteryPct()),
-            "Chargé", (Runnable) () -> island().showCharged(100, false),
-            "Limite de charge", (Runnable) () -> island().showCharged(80, true),
             "Batterie 20 %", (Runnable) () -> island().showBatteryLow(20),
             "Batterie 10 %", (Runnable) () -> island().showBatteryLow(10),
             "Écouteurs connectés", (Runnable) () -> testHeadset(72, true),
             "Écouteurs faibles", (Runnable) () -> testHeadset(15, false),
             "Lampe torche", (Runnable) () -> { if (TorchMonitor.instance != null) TorchMonitor.instance.toggle(); },
-            "Téléchargement", (Runnable) this::testDownload,
             "Musique", (Runnable) this::testMusic,
             "Charge (vue agrandie)", (Runnable) this::testBatteryCard
         );
@@ -299,17 +295,6 @@ public class MainActivity extends Activity {
             if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.reloadImages();
             else if (island() != null) island().setHeadset(null, false);
         }, 6000);
-    }
-
-    private void testDownload() {
-        IslandView.Download d = new IslandView.Download();
-        d.pkg = getPackageName();
-        d.appName = "Test";
-        d.icon = getDrawable(R.drawable.ic_launcher);
-        d.progress = 42;
-        d.max = 100;
-        island().setDownload(d);
-        root.postDelayed(NotifListener::rescanNow, 6000);
     }
 
     private void testMusic() {

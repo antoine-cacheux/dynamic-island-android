@@ -59,7 +59,7 @@ import java.util.List;
  * Règles :
  *  - une seule information à la fois ;
  *  - un nouveau message ou la mise en charge remplace le contenu pendant 4 s, puis le précédent revient ;
- *  - hors alertes : musique > téléchargement > batterie des écouteurs ;
+ *  - hors alertes : lampe torche > musique > batterie des écouteurs ;
  *  - messages : icône de l'appli + nombre de messages, 3 s (ni contenu, ni expéditeur, ni objet) ;
  *  - appui = agrandir, appui long = ouvrir l'appli, balayage gauche/droite = info suivante (en boucle),
  *    balayage vers le bas = volet de notifications ; la vue agrandie se replie après 5 s sans interaction ;
@@ -73,14 +73,6 @@ public class IslandView extends FrameLayout {
         boolean playing;
         long duration;
         MediaController controller;
-    }
-
-    public static class Download {
-        String key, pkg, appName;
-        Drawable icon;
-        int progress, max;
-        boolean indeterminate;
-        PendingIntent content;
     }
 
     public static class Headset {
@@ -97,12 +89,12 @@ public class IslandView extends FrameLayout {
     public static class PhoneBattery {
         int level;
         long remainingMs; // -1 si inconnu
-        boolean full, limited;
+        boolean full;
     }
 
     /** Informations persistantes, dans l'ordre de la boucle de balayage. */
-    enum Kind { MUSIC, HEADSET, DOWNLOAD, TORCH, BATTERY }
-    enum Alert { NONE, MESSAGE, CHARGING, HEADSET, BATTERY_LOW, CHARGED }
+    enum Kind { MUSIC, HEADSET, TORCH, BATTERY }
+    enum Alert { NONE, MESSAGE, CHARGING, HEADSET, BATTERY_LOW }
 
     private static final long ALERT_MS = 4000;
     private static final long MESSAGE_MS = 3000; // icône de l'appli d'un nouveau message
@@ -155,10 +147,6 @@ public class IslandView extends FrameLayout {
     private final GradientDrawable torchOffBg = new GradientDrawable();
     private final RingView batteryRing;
 
-    private final LinearLayout downloadLayer;
-    private final ImageView downloadIcon;
-    private final TextView downloadApp, downloadPct;
-    private final ProgressBar downloadBar;
 
     private final LinearLayout dots;
     private final GradientDrawable cbg = new GradientDrawable();
@@ -175,11 +163,9 @@ public class IslandView extends FrameLayout {
     // ---- état
     private Media media;
     private Headset headset;
-    private Download download;
     private Torch torch;
     private PhoneBattery phone;          // téléphone branché (null sinon)
     private int alertLevel;              // pourcentage affiché par les alertes batterie
-    private boolean alertLimited;
     private String fgPkg;                // appli au premier plan (nom seulement)
     private boolean bypass;              // tests de l'appli : ignore heures calmes et filtres
     private boolean shadeOpen;           // volet de notifications ouvert : l'île se réduit
@@ -441,26 +427,6 @@ public class IslandView extends FrameLayout {
         btxt.addView(batteryInfo);
         batteryLayer.addView(btxt, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        // -- téléchargement (aucun nom de fichier affiché)
-        downloadLayer = new LinearLayout(ctx);
-        downloadLayer.setOrientation(LinearLayout.VERTICAL);
-        downloadLayer.setPadding(dp(20), dp(16), dp(20), dp(8));
-        LinearLayout drow = new LinearLayout(ctx);
-        drow.setGravity(Gravity.CENTER_VERTICAL);
-        downloadIcon = roundImage(ctx, dp(8));
-        drow.addView(downloadIcon, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        downloadApp = text(ctx, 15, Color.WHITE, true);
-        downloadApp.setPadding(dp(12), 0, dp(8), 0);
-        drow.addView(downloadApp, new LinearLayout.LayoutParams(0, -2, 1f));
-        downloadPct = text(ctx, 22, Color.WHITE, false);
-        downloadPct.setFontFeatureSettings("tnum");
-        drow.addView(downloadPct);
-        downloadLayer.addView(drow);
-        downloadBar = hbar(ctx);
-        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(-1, dp(6));
-        dblp.topMargin = dp(14);
-        downloadLayer.addView(downloadBar, dblp);
-
         for (View v : cardLayers()) { v.setVisibility(GONE); content.addView(v, new FrameLayout.LayoutParams(-1, -2)); }
 
         // -- repère de boucle
@@ -519,15 +485,12 @@ public class IslandView extends FrameLayout {
         else btnPlay.setImageDrawable(tinted(new Glyph(Glyph.PLAY, dp(16)), cOnAccent));
         cbg.setColor(cSurface);
         cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
-        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
+        for (TextView t : new TextView[]{mediaTitle, headsetName}) t.setTextColor(cText);
         bindHeadset();
         mediaArtist.setTextColor(cTextVar);
         mediaSeek.setProgressTintList(ColorStateList.valueOf(cAccent));
         mediaSeek.setThumbTintList(ColorStateList.valueOf(cAccent));
         mediaSeek.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
-        downloadBar.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
-        downloadBar.setProgressTintList(ColorStateList.valueOf(cAccent));
-        downloadBar.setIndeterminateTintList(ColorStateList.valueOf(cAccent));
         bindDots();
     }
 
@@ -569,7 +532,7 @@ public class IslandView extends FrameLayout {
         return p;
     }
 
-    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer, torchLayer, batteryLayer}; }
+    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, torchLayer, batteryLayer}; }
 
     // ------------------------------------------------------------ cycle de vie
 
@@ -638,12 +601,6 @@ public class IslandView extends FrameLayout {
         refresh(true);
     }
 
-    void setDownload(Download d) {
-        download = (d != null && prefs.getBoolean("downloads", true)) ? d : null;
-        bindDownload();
-        refresh(true);
-    }
-
     /** announce = connexion : la batterie s'affiche une fois (4 s), ensuite seulement en appuyant sur l'île. */
     void setHeadset(Headset hs, boolean announce) {
         headset = (hs != null && prefs.getBoolean("headset", true)) ? hs : null;
@@ -685,13 +642,6 @@ public class IslandView extends FrameLayout {
         if (!prefs.getBoolean("phone_battery", true)) return;
         alertLevel = level;
         showAlert(Alert.BATTERY_LOW);
-    }
-
-    void showCharged(int level, boolean limited) {
-        if (!prefs.getBoolean("phone_battery", true)) return;
-        alertLevel = level;
-        alertLimited = limited;
-        showAlert(Alert.CHARGED);
     }
 
     /** Appli au premier plan (connue par son nom, sans lire l'écran). */
@@ -759,7 +709,6 @@ public class IslandView extends FrameLayout {
         List<Kind> l = new ArrayList<>();
         if (media != null) l.add(Kind.MUSIC);
         if (headset != null) l.add(Kind.HEADSET);
-        if (download != null) l.add(Kind.DOWNLOAD);
         if (torch != null) l.add(Kind.TORCH);
         if (phone != null) l.add(Kind.BATTERY);
         return l;
@@ -767,7 +716,7 @@ public class IslandView extends FrameLayout {
 
     /**
      * Info affichée dans la pilule : celle choisie par balayage, sinon
-     * lampe torche > musique > téléchargement > écouteurs (seulement si leur batterie est faible).
+     * lampe torche > musique > écouteurs (seulement si leur batterie est faible).
      * La batterie du téléphone en charge n'apparaît qu'en appuyant sur l'île.
      */
     private Kind compactKind() {
@@ -775,7 +724,6 @@ public class IslandView extends FrameLayout {
         if (selected != null && a.contains(selected)) return selected;
         if (a.contains(Kind.TORCH)) return Kind.TORCH;     // allumée : on le voit tout de suite
         if (a.contains(Kind.MUSIC)) return Kind.MUSIC;
-        if (a.contains(Kind.DOWNLOAD)) return Kind.DOWNLOAD;
         if (a.contains(Kind.HEADSET) && headsetLow()) return Kind.HEADSET;
         return null;
     }
@@ -783,7 +731,7 @@ public class IslandView extends FrameLayout {
     /** Info ouverte par un appui : celle de la pilule, sinon la première disponible (ex. écouteurs). */
     private Kind currentKind() {
         List<Kind> av = available();
-        if ((alert == Alert.CHARGING || alert == Alert.CHARGED) && av.contains(Kind.BATTERY)) return Kind.BATTERY;
+        if (alert == Alert.CHARGING && av.contains(Kind.BATTERY)) return Kind.BATTERY;
         if (alert == Alert.HEADSET && av.contains(Kind.HEADSET)) return Kind.HEADSET;
         Kind k = compactKind();
         if (k != null) return k;
@@ -850,7 +798,7 @@ public class IslandView extends FrameLayout {
         Kind k = compactKind();
         boolean showsMessages = alert == Alert.MESSAGE && msgIcon != null;
         boolean alertOn = alert == Alert.CHARGING || showsMessages || alert == Alert.BATTERY_LOW
-                || alert == Alert.CHARGED || (alert == Alert.HEADSET && headset != null);
+                || (alert == Alert.HEADSET && headset != null);
         // volet de notifications ouvert : l'île se réduit autour de la caméra
         boolean idle = shadeOpen || !(alertOn || k != null);
 
@@ -868,11 +816,6 @@ public class IslandView extends FrameLayout {
             compactLeftImg.setImageDrawable(new BatteryDrawable(cError, alertLevel));
             compactRightText.setText(alertLevel + " %");
             compactRightText.setTextColor(cError);
-            compactRightText.setVisibility(VISIBLE);
-        } else if (alert == Alert.CHARGED) {
-            compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
-            compactRightText.setText(alertLimited ? "Limite " + alertLevel + " %" : "Chargé");
-            compactRightText.setTextColor(cGood);
             compactRightText.setVisibility(VISIBLE);
         } else if (alert == Alert.HEADSET && headset != null) {
             showHeadsetCompact();
@@ -895,11 +838,6 @@ public class IslandView extends FrameLayout {
             compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
             compactRightText.setText(phone.level + " %");
             compactRightText.setTextColor(cGood);
-            compactRightText.setVisibility(VISIBLE);
-        } else if (k == Kind.DOWNLOAD) {
-            compactLeftImg.setImageDrawable(download.icon);
-            compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
-            compactRightText.setTextColor(cText);
             compactRightText.setVisibility(VISIBLE);
         }
 
@@ -953,6 +891,12 @@ public class IslandView extends FrameLayout {
 
     private void onPillTap() {
         if (cardOpen) { closeCard(); return; }
+        // lampe torche affichée dans la pilule : un appui l'éteint
+        if (!shadeOpen && alert == Alert.NONE && compactKind() == Kind.TORCH && TorchMonitor.instance != null) {
+            haptic();
+            TorchMonitor.instance.off();
+            return;
+        }
         if (!shadeOpen && currentKind() != null) openCard();
         else animateTo(curW + dp(12), curH + dp(3), (curH + dp(3)) / 2f, 160, () -> refresh(true)); // petit rebond
     }
@@ -990,7 +934,7 @@ public class IslandView extends FrameLayout {
         haptic();
         Context c = getContext();
         try {
-            if (alert == Alert.CHARGING || alert == Alert.CHARGED || alert == Alert.BATTERY_LOW) {
+            if (alert == Alert.CHARGING || alert == Alert.BATTERY_LOW) {
                 startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return;
             }
             Kind k = cardOpen ? cardKind : alert == Alert.HEADSET ? Kind.HEADSET : currentKind();
@@ -998,12 +942,12 @@ public class IslandView extends FrameLayout {
             if (k == Kind.MUSIC) {
                 if (media.controller != null && media.controller.getSessionActivity() != null) sendPending(media.controller.getSessionActivity());
                 else if (media.pkg != null) launch(media.pkg);
-            } else if (k == Kind.DOWNLOAD) {
-                if (download.content != null) sendPending(download.content); else launch(download.pkg);
             } else if (k == Kind.HEADSET) {
                 startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
             } else if (k == Kind.TORCH) {
-                if (TorchMonitor.instance != null) TorchMonitor.instance.off(); // appui long : éteindre
+                // appui long : réglage de l'intensité (si le téléphone le permet), sinon éteindre
+                if (!cardOpen && torch.max > 1) { openCard(); return; }
+                if (TorchMonitor.instance != null) TorchMonitor.instance.off();
             } else if (k == Kind.BATTERY) {
                 startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY));
             }
@@ -1058,10 +1002,9 @@ public class IslandView extends FrameLayout {
     private void bindCard(Kind k, boolean crossfade) {
         cardKind = k;
         View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer
-                : k == Kind.TORCH ? torchLayer : k == Kind.BATTERY ? batteryLayer : downloadLayer;
+                : k == Kind.TORCH ? torchLayer : batteryLayer;
         if (k == Kind.MUSIC) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
         if (k == Kind.HEADSET) bindHeadset();
-        if (k == Kind.DOWNLOAD) bindDownload();
         if (k == Kind.TORCH) bindTorch();
         if (k == Kind.BATTERY) bindBattery();
         for (View v : cardLayers()) {
@@ -1231,7 +1174,6 @@ public class IslandView extends FrameLayout {
         batteryLevel.setText(phone.level + " %");
         String info;
         if (phone.full) info = "Chargé";
-        else if (phone.limited) info = "Limite de charge atteinte";
         else if (phone.remainingMs > 0) {
             long min = Math.round(phone.remainingMs / 60000.0);
             info = "Plein dans " + (min >= 60 ? (min / 60) + " h " + String.format("%02d", min % 60) : min + " min");
@@ -1268,18 +1210,6 @@ public class IslandView extends FrameLayout {
         headsetRing.setLevel(headset.level);
         headsetRing.setColors(cTrack, levelColor(headset.level), headsetDrawable(headset));
     }
-
-    private void bindDownload() {
-        if (download == null) return;
-        downloadIcon.setImageDrawable(download.icon);
-        downloadApp.setText("Téléchargement · " + download.appName);
-        boolean ind = download.indeterminate || download.max <= 0;
-        downloadBar.setIndeterminate(ind);
-        downloadPct.setText(ind ? "" : pct(download) + " %");
-        if (!ind) downloadBar.setProgress(pct(download) * 10);
-    }
-
-    private static int pct(Download d) { return d.max <= 0 ? 0 : Math.max(0, Math.min(100, d.progress * 100 / d.max)); }
 
     private void updateProgress() {
         if (seeking || media == null || media.controller == null || media.duration <= 0) return;

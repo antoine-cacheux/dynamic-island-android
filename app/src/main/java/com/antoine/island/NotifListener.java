@@ -20,7 +20,6 @@ import android.service.notification.StatusBarNotification;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import com.antoine.island.IslandView.Download;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -230,59 +229,15 @@ public class NotifListener extends NotificationListenerService {
         return Math.max(1, items > 0 ? items : summary);
     }
 
-    /** Relit les notifications présentes : mémorise les messages (sans alerte) et cherche un téléchargement. */
+    /** Relit les notifications présentes : mémorise les messages (sans alerte). */
     private void rescan() {
         StatusBarNotification[] all;
         try { all = getActiveNotifications(); } catch (Exception e) { return; }
         if (all == null) return;
-        Download dl = null;
-        long dlTime = -1;
         for (StatusBarNotification sbn : all) {
             if (sbn.getPackageName().equals(getPackageName())) continue;
             if (isMessage(sbn)) seen.put(sbn.getKey(), countOf(sbn));
-            else if (isDownload(sbn) && sbn.getPostTime() > dlTime) { dlTime = sbn.getPostTime(); dl = toDownload(sbn); }
         }
-        IslandService s = IslandService.instance;
-        if (s != null && s.island != null) s.island.setDownload(dl);
-    }
-
-    // ------------------------------------------------------------ téléchargements
-
-    private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "com.android.providers.downloads", "com.android.vending", "com.android.chrome", "com.brave.browser",
-            "org.mozilla.firefox", "com.google.android.apps.nbu.files", "com.microsoft.emmx", "com.opera.browser",
-            "com.sec.android.app.sbrowser", "com.google.android.apps.photos"));
-
-    /** Téléchargement en cours : notification permanente avec une barre de progression,
-     *  hors activités en direct gérées par Android (ProgressStyle / mises à jour promues). */
-    private static boolean isDownload(StatusBarNotification sbn) {
-        Notification n = sbn.getNotification();
-        if (!sbn.isOngoing()) return false;
-        if ("android.app.Notification$ProgressStyle".equals(n.extras.getString(Notification.EXTRA_TEMPLATE))) return false;
-        if ((n.flags & 0x00040000) != 0) return false; // FLAG_PROMOTED_ONGOING (Live Updates d'Android 16+)
-        boolean hasBar = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
-                || n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
-        if (!hasBar) return false;
-        return DOWNLOADERS.contains(sbn.getPackageName()) || Notification.CATEGORY_PROGRESS.equals(n.category);
-    }
-
-    private Download toDownload(StatusBarNotification sbn) {
-        Notification n = sbn.getNotification();
-        Download d = new Download();
-        d.key = sbn.getKey();
-        d.pkg = sbn.getPackageName();
-        d.appName = appName(d.pkg);
-        d.progress = n.extras.getInt(Notification.EXTRA_PROGRESS, 0);
-        d.max = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
-        d.indeterminate = n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
-        d.content = n.contentIntent;
-        try { d.icon = getPackageManager().getApplicationIcon(d.pkg); } catch (Exception ignored) { }
-        return d;
-    }
-
-    private String appName(String pkg) {
-        try { return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString(); }
-        catch (Exception e) { return pkg; }
     }
 
     /** Appelé quand l'île démarre après l'écoute des notifications. */

@@ -31,7 +31,7 @@ final class Edition {
                 "Ouvrir Accessibilité", v -> a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
                 t -> a11yStatus = t),
             a.step("3", "Autoriser l'accès aux notifications",
-                "Pour la musique en cours, les téléchargements et l'icône de l'appli quand un message arrive (jamais le contenu). Tes notifications restent inchangées.",
+                "Pour la musique en cours et l'icône de l'appli quand un message arrive (jamais le contenu). Tes notifications restent inchangées.",
                 "Ouvrir l'accès aux notifications", v -> {
                     Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
                     i.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
@@ -66,8 +66,8 @@ final class Edition {
 
     static String help() {
         return "Gestes : appui = agrandir (et régler la progression d'une musique ou d'une vidéo) · double appui = lecture / pause · "
-             + "appui long = ouvrir l'appli (lampe torche : l'éteindre) · "
-             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement) · balayage vers le bas = volet de notifications. "
+             + "appui long = ouvrir l'appli · lampe torche : appui = éteindre, appui long = intensité · "
+             + "balayage gauche / droite = info suivante (musique, écouteurs, lampe torche) · balayage vers le bas = volet de notifications. "
              + "La vue agrandie se replie seule après 5 s. L'île se réduit quand le volet est ouvert, et se masque quand le téléphone "
              + "est verrouillé ou en plein écran.";
     }

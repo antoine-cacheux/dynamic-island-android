@@ -7,15 +7,15 @@ import android.content.IntentFilter;
 import android.os.BatteryManager;
 
 /**
- * Batterie du téléphone : alertes brèves à 20 % et 10 % (sur batterie), « Chargé » à 100 %
- * ou à la limite de charge, et infos de charge (temps restant) pour la vue agrandie.
+ * Batterie du téléphone : alertes brèves à 20 % et 10 % (sur batterie), et infos de charge
+ * (temps restant) pour la vue agrandie.
  * Aucune autorisation nécessaire.
  */
 class BatteryMonitor {
     static BatteryMonitor instance;
 
     private final Context ctx;
-    private boolean first = true, alerted20, alerted10, fullAlerted;
+    private boolean first = true, alerted20, alerted10;
     private Intent last;
 
     private final BroadcastReceiver rx = new BroadcastReceiver() {
@@ -45,7 +45,6 @@ class BatteryMonitor {
         boolean quiet = first || !alerts; // pas d'alerte au démarrage du service
         first = false;
         if (!plugged) {
-            fullAlerted = false;
             if (level > 22) alerted20 = false;
             if (level > 12) alerted10 = false;
             if (v != null) v.setPhoneBattery(null);
@@ -54,18 +53,11 @@ class BatteryMonitor {
             return;
         }
         boolean full = status == BatteryManager.BATTERY_STATUS_FULL || level >= 100;
-        // limite de charge (ex. 80 %) : le téléphone est branché mais ne charge plus
-        boolean limited = !full && status == BatteryManager.BATTERY_STATUS_NOT_CHARGING && level >= 70;
         IslandView.PhoneBattery pb = new IslandView.PhoneBattery();
         pb.level = level;
         pb.full = full;
-        pb.limited = limited;
         try { pb.remainingMs = ctx.getSystemService(BatteryManager.class).computeChargeTimeRemaining(); }
         catch (Exception e) { pb.remainingMs = -1; }
         if (v != null) v.setPhoneBattery(pb);
-        if ((full || limited) && !fullAlerted) {
-            fullAlerted = true;
-            if (!quiet && v != null) v.showCharged(level, limited);
-        }
     }
 }

@@ -9,9 +9,9 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 - **Au repos** : petit cercle autour de la caméra.
 - **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : à l'arrivée d'un message, la pilule affiche **3 s** l'**icône de l'appli** à gauche de la caméra et le **nombre de messages** de cette appli à droite, puis le contenu précédent revient. Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification.
 - **Alertes** : un nouveau message (3 s) ou la mise en charge (4 s) remplace le contenu, puis le précédent revient.
-- **Infos persistantes** : musique / vidéo, téléchargement. Priorité : musique > téléchargement.
-- **Lampe torche** : quand elle est allumée, la pilule le montre (icône + bague d'intensité). Appui : curseur d'intensité et bouton « Éteindre » ; appui long : éteindre.
-- **Batterie du téléphone** : alerte brève à 20 % et 10 %, « Chargé » à 100 % ou à la limite de charge. Pendant la charge, un appui sur l'île montre le pourcentage et le temps restant avant charge complète.
+- **Infos persistantes** : lampe torche, musique / vidéo. Priorité : lampe torche > musique.
+- **Lampe torche** : quand elle est allumée, la pilule le montre (icône + bague d'intensité). Appui sur l'île : l'éteindre ; appui long : curseur d'intensité (si le téléphone le permet).
+- **Batterie du téléphone** : alerte brève à 20 % et 10 %. Pendant la charge, un appui sur l'île montre le pourcentage et le temps restant avant charge complète.
 - **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Pilule repliée : image + bague, sans pourcentage (affiché dans la vue agrandie). Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
 
 ## Gestes
@@ -19,7 +19,7 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 |---|---|
 | Appui | agrandir (musique / vidéo : barre de progression réglable, bouton de sortie audio) |
 | Double appui | lecture / pause |
-| Appui long | ouvrir l'appli concernée (lampe torche : l'éteindre) |
+| Appui long | ouvrir l'appli concernée (lampe torche : intensité) |
 | Balayage gauche / droite | info suivante, en boucle (points de repère dans la vue agrandie ; inactif s'il n'y a qu'une info) |
 | Balayage vers le bas | volet de notifications |
 
@@ -44,7 +44,7 @@ L'appli suit le thème **Material You** du téléphone : couleurs tirées du fon
 | Permission | Usage |
 |---|---|
 | Service d'accessibilité | Dessiner autour de la caméra, ouvrir le volet de notifications, connaître le type et la position des fenêtres système (volet ouvert, verrouillage, plein écran). Le contenu des fenêtres n'est jamais lu. |
-| Accès aux notifications | Musique en cours, téléchargements, arrivée d'un message (seule l'appli est retenue, lecture seule). |
+| Accès aux notifications | Musique en cours, arrivée d'un message (seule l'appli est retenue, lecture seule). |
 | Appareils à proximité (facultatif) | Niveau de batterie des écouteurs Bluetooth. |
 
 L'appli **ne demande pas l'accès Internet** : aucune donnée ne quitte le téléphone.
@@ -67,7 +67,7 @@ gradle assembleRelease
 ## Structure
 - `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
 - `IslandView` — pilule, carte flottante, animations, gestes.
-- `NotifListener` — sessions média, téléchargements, arrivée des messages (lecture seule).
+- `NotifListener` — sessions média, arrivée des messages (lecture seule).
 - `HeadsetMonitor` — batterie et image des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.
 - `TorchMonitor` — état et intensité de la lampe torche.
