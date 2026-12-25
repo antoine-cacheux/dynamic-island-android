@@ -732,8 +732,8 @@ public class IslandView extends FrameLayout {
         boolean invisible = hidden || (idle && !prefs.getBoolean("always", true));
         if (invisible) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        float a = invisible ? 0f : 1f;
-        if (getAlpha() != a) animate().alpha(a).setDuration(animate ? 200 : 0).start(); // apparition en fondu
+        float targetAlpha = invisible ? 0f : 1f;
+        if (getAlpha() != targetAlpha) animate().alpha(targetAlpha).setDuration(animate ? 200 : 0).start(); // apparition en fondu
 
         float[] t = target(!idle);
         if (animate) animateTo(t[0], t[1], t[2], 420, null);
