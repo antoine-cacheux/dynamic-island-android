@@ -10,17 +10,29 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 - **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : à l'arrivée d'un message, la pilule affiche **3 s** l'**icône de l'appli** à gauche de la caméra et le **nombre de messages** de cette appli à droite, puis le contenu précédent revient. Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification.
 - **Alertes** : un nouveau message (3 s) ou la mise en charge (4 s) remplace le contenu, puis le précédent revient.
 - **Infos persistantes** : musique / vidéo, téléchargement. Priorité : musique > téléchargement.
+- **Lampe torche** : quand elle est allumée, la pilule le montre (icône + bague d'intensité). Appui : curseur d'intensité et bouton « Éteindre » ; appui long : éteindre.
+- **Batterie du téléphone** : alerte brève à 20 % et 10 %, « Chargé » à 100 % ou à la limite de charge. Pendant la charge, un appui sur l'île montre le pourcentage et le temps restant avant charge complète.
 - **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Pilule repliée : image + bague, sans pourcentage (affiché dans la vue agrandie). Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
 
 ## Gestes
 | Geste | Action |
 |---|---|
-| Appui | agrandir (musique / vidéo : barre de progression réglable) |
-| Appui long | ouvrir l'appli concernée |
+| Appui | agrandir (musique / vidéo : barre de progression réglable, bouton de sortie audio) |
+| Double appui | lecture / pause |
+| Appui long | ouvrir l'appli concernée (lampe torche : l'éteindre) |
 | Balayage gauche / droite | info suivante, en boucle (points de repère dans la vue agrandie ; inactif s'il n'y a qu'une info) |
 | Balayage vers le bas | volet de notifications |
 
 La vue agrandie se replie après **5 s** sans interaction.
+
+## Discrétion et confort
+- Pas d'alerte de message pour l'appli déjà ouverte.
+- Applis exclues : l'île se masque quand elles sont au premier plan (jeux, vidéo…).
+- Applis sans alerte de message.
+- Heures calmes (par défaut 23 h – 7 h) : aucune alerte brève.
+- Tuile Réglages rapides pour activer / désactiver l'île.
+- Pilule blanche le temps du réglage, pour vérifier sa position autour de la caméra.
+- Boutons de test pour chaque affichage.
 
 ## Jamais affiché
 Alertes caméra / micro, appels, agenda, activités en direct d'Android (minuteurs, livraisons…). La pilule est masquée quand le téléphone est **verrouillé**, en **plein écran** (vidéo, jeu) et en paysage. Elle se **réduit** autour de la caméra quand le volet de notifications est ouvert.
@@ -58,5 +70,8 @@ gradle assembleRelease
 - `NotifListener` — sessions média, téléchargements, arrivée des messages (lecture seule).
 - `HeadsetMonitor` — batterie et image des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.
+- `TorchMonitor` — état et intensité de la lampe torche.
+- `BatteryMonitor` — batterie du téléphone (faible, chargé, temps de charge).
+- `IslandTile` — tuile Réglages rapides.
 - `Palette` — couleurs Material You (teintes système d'Android 12+).
 - `Edition` — étapes d'installation et liens avec les services.

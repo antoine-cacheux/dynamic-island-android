@@ -26,6 +26,9 @@ public class IslandService extends AccessibilityService {
     static IslandService instance;
     IslandView island;
     private HeadsetMonitor headset;
+    private TorchMonitor torch;
+    private BatteryMonitor battery;
+    static String foregroundPkg;
     private final Handler h = new Handler(Looper.getMainLooper());
     private boolean sawStatusBar;
 
@@ -46,15 +49,41 @@ public class IslandService extends AccessibilityService {
         registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
         headset = new HeadsetMonitor(this);
         headset.start();
+        torch = new TorchMonitor(this);
+        torch.start();
+        battery = new BatteryMonitor(this);
+        battery.start();
         NotifListener.pushMediaToIsland();
         NotifListener.rescanNow();
         checkWindows();
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) trackForeground(event);
         // on regroupe les évènements : une seule lecture de la liste des fenêtres toutes les 80 ms
         h.removeCallbacks(checkWindows);
         h.postDelayed(checkWindows, 80);
+    }
+
+    /**
+     * Appli au premier plan : seulement son nom de paquet, et seulement si l'évènement vient d'une
+     * fenêtre d'application (pas du clavier ni du volet). Sert aux applis exclues et à ne pas
+     * signaler un message de l'appli déjà ouverte.
+     */
+    private void trackForeground(AccessibilityEvent e) {
+        CharSequence pkg = e.getPackageName();
+        if (pkg == null || island == null) return;
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getId() == e.getWindowId()) {
+                    if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        foregroundPkg = pkg.toString();
+                        island.setForeground(foregroundPkg);
+                    }
+                    return;
+                }
+            }
+        } catch (Exception ignored) { }
     }
 
     /** Lit seulement le type et la position des fenêtres (jamais leur contenu). */
@@ -90,6 +119,8 @@ public class IslandService extends AccessibilityService {
         h.removeCallbacksAndMessages(null);
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
         if (headset != null) headset.stop();
+        if (torch != null) torch.stop();
+        if (battery != null) battery.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;

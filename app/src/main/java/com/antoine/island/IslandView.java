@@ -42,6 +42,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -89,9 +90,19 @@ public class IslandView extends FrameLayout {
         boolean earbuds; // écouteurs intra (sinon casque)
     }
 
+    public static class Torch {
+        int level, max; // max <= 1 : intensité non réglable
+    }
+
+    public static class PhoneBattery {
+        int level;
+        long remainingMs; // -1 si inconnu
+        boolean full, limited;
+    }
+
     /** Informations persistantes, dans l'ordre de la boucle de balayage. */
-    enum Kind { MUSIC, HEADSET, DOWNLOAD }
-    enum Alert { NONE, MESSAGE, CHARGING, HEADSET }
+    enum Kind { MUSIC, HEADSET, DOWNLOAD, TORCH, BATTERY }
+    enum Alert { NONE, MESSAGE, CHARGING, HEADSET, BATTERY_LOW, CHARGED }
 
     private static final long ALERT_MS = 4000;
     private static final long MESSAGE_MS = 3000; // icône de l'appli d'un nouveau message
@@ -136,6 +147,14 @@ public class IslandView extends FrameLayout {
     private final TextView headsetName, headsetLevel;
     private final RingView headsetRing;
 
+    private final LinearLayout torchLayer, batteryLayer;
+    private final SeekBar torchSeek;
+    private final TextView torchTitle, batteryLevel, batteryInfo;
+    private final ImageView torchIcon, btnOutput;
+    private final Button torchOff;
+    private final GradientDrawable torchOffBg = new GradientDrawable();
+    private final RingView batteryRing;
+
     private final LinearLayout downloadLayer;
     private final ImageView downloadIcon;
     private final TextView downloadApp, downloadPct;
@@ -157,6 +176,12 @@ public class IslandView extends FrameLayout {
     private Media media;
     private Headset headset;
     private Download download;
+    private Torch torch;
+    private PhoneBattery phone;          // téléphone branché (null sinon)
+    private int alertLevel;              // pourcentage affiché par les alertes batterie
+    private boolean alertLimited;
+    private String fgPkg;                // appli au premier plan (nom seulement)
+    private boolean bypass;              // tests de l'appli : ignore heures calmes et filtres
     private boolean shadeOpen;           // volet de notifications ouvert : l'île se réduit
     private Kind selected;               // info choisie par balayage
     private Alert alert = Alert.NONE;
@@ -180,7 +205,7 @@ public class IslandView extends FrameLayout {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (p, k) -> { if ("island_theme".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); };
+            (p, k) -> { if ("island_theme".equals(k) || "white_pill".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); };
 
     /**
      * Verrouillage : masquée dès l'extinction de l'écran, et elle ne revient qu'une fois le
@@ -261,6 +286,10 @@ public class IslandView extends FrameLayout {
         GestureDetector pillGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { onPillTap(); return true; }
+            @Override public boolean onDoubleTap(MotionEvent e) {          // double appui : lecture / pause
+                if (media != null) transport(1);
+                return true;
+            }
             @Override public void onLongPress(MotionEvent e) { openCurrentApp(); }
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) { return onSwipe(vx, vy); }
         });
@@ -302,6 +331,13 @@ public class IslandView extends FrameLayout {
         row.addView(tt, new LinearLayout.LayoutParams(0, -2, 1f));
         mediaBars = new BarsView(ctx);
         row.addView(mediaBars, new LinearLayout.LayoutParams(dp(26), dp(22)));
+        // sortie audio : ouvre le sélecteur d'Android (écouteurs, haut-parleur, enceinte…)
+        btnOutput = new ImageView(ctx);
+        btnOutput.setScaleType(ImageView.ScaleType.CENTER);
+        btnOutput.setOnClickListener(v -> openOutputSwitcher());
+        LinearLayout.LayoutParams oplp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        oplp.leftMargin = dp(6);
+        row.addView(btnOutput, oplp);
         mediaLayer.addView(row);
         mediaSeek = new SeekBar(ctx);
         mediaSeek.setMax(1000);
@@ -352,6 +388,58 @@ public class IslandView extends FrameLayout {
         htxt.addView(headsetName);
         htxt.addView(headsetLevel);
         headsetLayer.addView(htxt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // -- lampe torche
+        torchLayer = new LinearLayout(ctx);
+        torchLayer.setOrientation(LinearLayout.VERTICAL);
+        torchLayer.setPadding(dp(20), dp(16), dp(20), dp(12));
+        LinearLayout trow = new LinearLayout(ctx);
+        trow.setGravity(Gravity.CENTER_VERTICAL);
+        torchIcon = new ImageView(ctx);
+        trow.addView(torchIcon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        torchTitle = text(ctx, 16, Color.WHITE, true);
+        torchTitle.setText("Lampe torche");
+        torchTitle.setPadding(dp(12), 0, dp(8), 0);
+        trow.addView(torchTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        torchOff = new Button(ctx);
+        torchOff.setText("Éteindre");
+        torchOff.setAllCaps(false);
+        torchOff.setTypeface(Palette.font(500));
+        torchOffBg.setCornerRadius(dp(20));
+        torchOff.setBackground(torchOffBg);
+        torchOff.setPadding(dp(16), 0, dp(16), 0);
+        torchOff.setOnClickListener(v -> { if (TorchMonitor.instance != null) TorchMonitor.instance.off(); });
+        trow.addView(torchOff, new LinearLayout.LayoutParams(-2, dp(40)));
+        torchLayer.addView(trow);
+        torchSeek = new SeekBar(ctx);
+        torchSeek.setSplitTrack(false);
+        torchSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (fromUser && TorchMonitor.instance != null) TorchMonitor.instance.setLevel(p + 1);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(-1, dp(36));
+        tslp.topMargin = dp(10);
+        torchLayer.addView(torchSeek, tslp);
+
+        // -- batterie du téléphone (en charge)
+        batteryLayer = new LinearLayout(ctx);
+        batteryLayer.setOrientation(LinearLayout.HORIZONTAL);
+        batteryLayer.setGravity(Gravity.CENTER_VERTICAL);
+        batteryLayer.setPadding(dp(20), dp(16), dp(20), dp(12));
+        batteryRing = new RingView(ctx);
+        batteryLayer.addView(batteryRing, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        LinearLayout btxt = new LinearLayout(ctx);
+        btxt.setOrientation(LinearLayout.VERTICAL);
+        btxt.setPadding(dp(16), 0, dp(8), 0);
+        batteryLevel = text(ctx, 28, Color.WHITE, false);
+        batteryLevel.setFontFeatureSettings("tnum");
+        batteryInfo = text(ctx, 14, 0xFF8E8E93, false);
+        btxt.addView(batteryLevel);
+        btxt.addView(batteryInfo);
+        batteryLayer.addView(btxt, new LinearLayout.LayoutParams(0, -2, 1f));
 
         // -- téléchargement (aucun nom de fichier affiché)
         downloadLayer = new LinearLayout(ctx);
@@ -415,6 +503,18 @@ public class IslandView extends FrameLayout {
         playBg.setColor(cAccent);
         btnPrev.setImageDrawable(tinted(new Glyph(Glyph.PREV, dp(22)), cText));
         btnNext.setImageDrawable(tinted(new Glyph(Glyph.NEXT, dp(22)), cText));
+        btnOutput.setImageDrawable(new OutputDrawable(cText));
+        torchTitle.setTextColor(cText);
+        batteryLevel.setTextColor(cText);
+        batteryInfo.setTextColor(cTextVar);
+        torchOffBg.setColor(cAccent);
+        torchOff.setTextColor(cOnAccent);
+        torchSeek.setProgressTintList(ColorStateList.valueOf(cAccent));
+        torchSeek.setThumbTintList(ColorStateList.valueOf(cAccent));
+        torchSeek.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
+        bg.setColor(prefs.getBoolean("white_pill", false) ? Color.WHITE : Color.BLACK); // pilule blanche : test de position
+        bindTorch();
+        bindBattery();
         if (media != null) bindMedia();
         else btnPlay.setImageDrawable(tinted(new Glyph(Glyph.PLAY, dp(16)), cOnAccent));
         cbg.setColor(cSurface);
@@ -469,7 +569,7 @@ public class IslandView extends FrameLayout {
         return p;
     }
 
-    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer}; }
+    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer, torchLayer, batteryLayer}; }
 
     // ------------------------------------------------------------ cycle de vie
 
@@ -559,11 +659,64 @@ public class IslandView extends FrameLayout {
     /** Nouveau message : icône de l'appli à gauche, nombre de messages à droite, 3 s (jamais le contenu). */
     void notifyMessage(String pkg, Drawable icon, int count) {
         if (!prefs.getBoolean("messages", true) || icon == null) return;
+        if (!bypass) {
+            if (prefs.getStringSet("msg_muted", java.util.Collections.emptySet()).contains(pkg)) return; // appli muette
+            if (prefs.getBoolean("skip_fg", true) && pkg.equals(fgPkg)) return; // déjà ouverte : inutile de la signaler
+        }
         msgPkg = pkg;
         msgIcon = icon;
         msgCount = Math.max(1, count);
         showAlert(Alert.MESSAGE);
     }
+
+    void setTorch(Torch t) {
+        torch = (t != null && prefs.getBoolean("torch", true)) ? t : null;
+        bindTorch();
+        refresh(true);
+    }
+
+    void setPhoneBattery(PhoneBattery b) {
+        phone = b;
+        bindBattery();
+        refresh(false);
+    }
+
+    void showBatteryLow(int level) {
+        if (!prefs.getBoolean("phone_battery", true)) return;
+        alertLevel = level;
+        showAlert(Alert.BATTERY_LOW);
+    }
+
+    void showCharged(int level, boolean limited) {
+        if (!prefs.getBoolean("phone_battery", true)) return;
+        alertLevel = level;
+        alertLimited = limited;
+        showAlert(Alert.CHARGED);
+    }
+
+    /** Appli au premier plan (connue par son nom, sans lire l'écran). */
+    void setForeground(String pkg) {
+        if (pkg == null || pkg.equals(fgPkg)) return;
+        boolean wasExcluded = excluded();
+        fgPkg = pkg;
+        if (excluded() != wasExcluded) refresh(true);
+    }
+
+    private boolean excluded() {
+        return fgPkg != null && prefs.getStringSet("excluded_apps", java.util.Collections.emptySet()).contains(fgPkg);
+    }
+
+    /** Heures calmes : pas d'alerte brève pendant la plage choisie (ex. 23 h – 7 h). */
+    private boolean quietNow() {
+        if (bypass || !prefs.getBoolean("quiet", false)) return false;
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        int now = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
+        int a = prefs.getInt("quiet_start", 23 * 60), b = prefs.getInt("quiet_end", 7 * 60);
+        return a <= b ? (now >= a && now < b) : (now >= a || now < b);
+    }
+
+    /** Pour les boutons de test : affiche même pendant les heures calmes ou pour une appli filtrée. */
+    void runTest(Runnable r) { bypass = true; try { r.run(); } finally { bypass = false; } }
 
     void showCharging(boolean plugged, int pct) {
         if (!prefs.getBoolean("charging", true) || !plugged) return;
@@ -584,7 +737,7 @@ public class IslandView extends FrameLayout {
     private boolean islandOff() {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         return landscape || locked || (fullscreen && prefs.getBoolean("hide_fullscreen", true))
-                || !prefs.getBoolean("enabled", true);
+                || excluded() || !prefs.getBoolean("enabled", true);
     }
 
     /** État lisible pour l'écran de réglages. */
@@ -594,6 +747,7 @@ public class IslandView extends FrameLayout {
         if (!prefs.getBoolean("enabled", true)) why.add("désactivée");
         if (locked) why.add("téléphone verrouillé");
         if (fullscreen && prefs.getBoolean("hide_fullscreen", true)) why.add("plein écran détecté");
+        if (excluded()) why.add("appli exclue ouverte");
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) why.add("paysage");
         if (!why.isEmpty()) return "masquée : " + TextUtils.join(", ", why);
         if (shadeOpen) return "réduite (volet ouvert)";
@@ -606,16 +760,20 @@ public class IslandView extends FrameLayout {
         if (media != null) l.add(Kind.MUSIC);
         if (headset != null) l.add(Kind.HEADSET);
         if (download != null) l.add(Kind.DOWNLOAD);
+        if (torch != null) l.add(Kind.TORCH);
+        if (phone != null) l.add(Kind.BATTERY);
         return l;
     }
 
     /**
      * Info affichée dans la pilule : celle choisie par balayage, sinon
-     * musique > téléchargement > écouteurs (seulement si leur batterie est faible).
+     * lampe torche > musique > téléchargement > écouteurs (seulement si leur batterie est faible).
+     * La batterie du téléphone en charge n'apparaît qu'en appuyant sur l'île.
      */
     private Kind compactKind() {
         List<Kind> a = available();
         if (selected != null && a.contains(selected)) return selected;
+        if (a.contains(Kind.TORCH)) return Kind.TORCH;     // allumée : on le voit tout de suite
         if (a.contains(Kind.MUSIC)) return Kind.MUSIC;
         if (a.contains(Kind.DOWNLOAD)) return Kind.DOWNLOAD;
         if (a.contains(Kind.HEADSET) && headsetLow()) return Kind.HEADSET;
@@ -624,6 +782,9 @@ public class IslandView extends FrameLayout {
 
     /** Info ouverte par un appui : celle de la pilule, sinon la première disponible (ex. écouteurs). */
     private Kind currentKind() {
+        List<Kind> av = available();
+        if ((alert == Alert.CHARGING || alert == Alert.CHARGED) && av.contains(Kind.BATTERY)) return Kind.BATTERY;
+        if (alert == Alert.HEADSET && av.contains(Kind.HEADSET)) return Kind.HEADSET;
         Kind k = compactKind();
         if (k != null) return k;
         List<Kind> a = available();
@@ -631,6 +792,7 @@ public class IslandView extends FrameLayout {
     }
 
     private void showAlert(Alert a) {
+        if (quietNow()) { refresh(true); return; }
         alert = a;
         if (a == Alert.MESSAGE) haptic();
         h.removeCallbacks(endAlert);
@@ -687,8 +849,8 @@ public class IslandView extends FrameLayout {
 
         Kind k = compactKind();
         boolean showsMessages = alert == Alert.MESSAGE && msgIcon != null;
-        boolean alertOn = alert == Alert.CHARGING || showsMessages
-                || (alert == Alert.HEADSET && headset != null);
+        boolean alertOn = alert == Alert.CHARGING || showsMessages || alert == Alert.BATTERY_LOW
+                || alert == Alert.CHARGED || (alert == Alert.HEADSET && headset != null);
         // volet de notifications ouvert : l'île se réduit autour de la caméra
         boolean idle = shadeOpen || !(alertOn || k != null);
 
@@ -700,6 +862,16 @@ public class IslandView extends FrameLayout {
         if (alert == Alert.CHARGING) {
             compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
             compactRightText.setText(alertPct + " %");
+            compactRightText.setTextColor(cGood);
+            compactRightText.setVisibility(VISIBLE);
+        } else if (alert == Alert.BATTERY_LOW) {
+            compactLeftImg.setImageDrawable(new BatteryDrawable(cError, alertLevel));
+            compactRightText.setText(alertLevel + " %");
+            compactRightText.setTextColor(cError);
+            compactRightText.setVisibility(VISIBLE);
+        } else if (alert == Alert.CHARGED) {
+            compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
+            compactRightText.setText(alertLimited ? "Limite " + alertLevel + " %" : "Chargé");
             compactRightText.setTextColor(cGood);
             compactRightText.setVisibility(VISIBLE);
         } else if (alert == Alert.HEADSET && headset != null) {
@@ -714,6 +886,16 @@ public class IslandView extends FrameLayout {
             compactBars.setVisibility(VISIBLE);
         } else if (k == Kind.HEADSET) {
             showHeadsetCompact();
+        } else if (k == Kind.TORCH) {
+            compactLeftImg.setImageDrawable(new TorchDrawable(cAccent));
+            compactRing.setLevel(torch.max > 1 ? torch.level * 100 / torch.max : 100);
+            compactRing.setColors(cTrack, cAccent, null);
+            compactRing.setVisibility(VISIBLE);
+        } else if (k == Kind.BATTERY) {
+            compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
+            compactRightText.setText(phone.level + " %");
+            compactRightText.setTextColor(cGood);
+            compactRightText.setVisibility(VISIBLE);
         } else if (k == Kind.DOWNLOAD) {
             compactLeftImg.setImageDrawable(download.icon);
             compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
@@ -808,7 +990,9 @@ public class IslandView extends FrameLayout {
         haptic();
         Context c = getContext();
         try {
-            if (alert == Alert.CHARGING) { startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return; }
+            if (alert == Alert.CHARGING || alert == Alert.CHARGED || alert == Alert.BATTERY_LOW) {
+                startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return;
+            }
             Kind k = cardOpen ? cardKind : alert == Alert.HEADSET ? Kind.HEADSET : currentKind();
             if (alert == Alert.MESSAGE && msgPkg != null) { launch(msgPkg); return; }
             if (k == Kind.MUSIC) {
@@ -818,6 +1002,10 @@ public class IslandView extends FrameLayout {
                 if (download.content != null) sendPending(download.content); else launch(download.pkg);
             } else if (k == Kind.HEADSET) {
                 startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            } else if (k == Kind.TORCH) {
+                if (TorchMonitor.instance != null) TorchMonitor.instance.off(); // appui long : éteindre
+            } else if (k == Kind.BATTERY) {
+                startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY));
             }
         } catch (Exception ignored) { }
         closeCard();
@@ -869,10 +1057,13 @@ public class IslandView extends FrameLayout {
 
     private void bindCard(Kind k, boolean crossfade) {
         cardKind = k;
-        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer : downloadLayer;
+        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer
+                : k == Kind.TORCH ? torchLayer : k == Kind.BATTERY ? batteryLayer : downloadLayer;
         if (k == Kind.MUSIC) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
         if (k == Kind.HEADSET) bindHeadset();
         if (k == Kind.DOWNLOAD) bindDownload();
+        if (k == Kind.TORCH) bindTorch();
+        if (k == Kind.BATTERY) bindBattery();
         for (View v : cardLayers()) {
             if (v == show) {
                 v.setVisibility(VISIBLE);
@@ -1025,6 +1216,48 @@ public class IslandView extends FrameLayout {
         mediaBars.setPlaying(media.playing);
         mediaSeek.setVisibility(media.controller != null && media.duration > 0 ? VISIBLE : GONE);
         updateProgress();
+    }
+
+    private void bindTorch() {
+        torchIcon.setImageDrawable(new TorchDrawable(cAccent));
+        if (torch == null) return;
+        boolean dim = torch.max > 1;
+        torchSeek.setVisibility(dim ? VISIBLE : GONE);
+        if (dim) { torchSeek.setMax(torch.max - 1); torchSeek.setProgress(torch.level - 1); }
+    }
+
+    private void bindBattery() {
+        if (phone == null) return;
+        batteryLevel.setText(phone.level + " %");
+        String info;
+        if (phone.full) info = "Chargé";
+        else if (phone.limited) info = "Limite de charge atteinte";
+        else if (phone.remainingMs > 0) {
+            long min = Math.round(phone.remainingMs / 60000.0);
+            info = "Plein dans " + (min >= 60 ? (min / 60) + " h " + String.format("%02d", min % 60) : min + " min");
+        } else info = "En charge";
+        batteryInfo.setText(info);
+        batteryRing.setLevel(phone.level);
+        batteryRing.setColors(cTrack, cGood, new BoltDrawable(cGood));
+    }
+
+    /** Sélecteur de sortie audio d'Android (Android 14+), sinon le panneau des réglages. */
+    private void openOutputSwitcher() {
+        haptic();
+        boolean shown = false;
+        try {
+            if (Build.VERSION.SDK_INT >= 34) shown = android.media.MediaRouter2.getInstance(getContext()).showSystemOutputSwitcher();
+        } catch (Exception ignored) { }
+        if (!shown) {
+            try {
+                Intent i = new Intent("com.android.settings.panel.action.MEDIA_OUTPUT");
+                if (media != null && media.pkg != null) i.putExtra("com.android.settings.panel.extra.PACKAGE_NAME", media.pkg);
+                startActivity(i);
+            } catch (Exception e) {
+                try { startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); } catch (Exception ignored) { }
+            }
+        }
+        closeCard();
     }
 
     private void bindHeadset() {
@@ -1307,6 +1540,90 @@ public class IslandView extends FrameLayout {
                 c.restore();
             }
         }
+    }
+
+    /** Lampe torche. */
+    static class TorchDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        TorchDrawable(int color) { p.setColor(color); }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
+            android.graphics.Path head = new android.graphics.Path();   // tête évasée
+            head.moveTo(x + s * 0.25f, y + s * 0.08f);
+            head.lineTo(x + s * 0.75f, y + s * 0.08f);
+            head.lineTo(x + s * 0.68f, y + s * 0.36f);
+            head.lineTo(x + s * 0.32f, y + s * 0.36f);
+            head.close();
+            c.drawPath(head, p);
+            c.drawRoundRect(x + s * 0.36f, y + s * 0.40f, x + s * 0.64f, y + s * 0.94f, s * 0.06f, s * 0.06f, p); // manche
+            Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(Color.BLACK);
+            c.drawCircle(x + s * 0.5f, y + s * 0.56f, s * 0.05f, dot); // bouton
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
+    }
+
+    /** Batterie horizontale avec son niveau. */
+    static class BatteryDrawable extends Drawable {
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int level;
+        BatteryDrawable(int color, int level) {
+            this.level = level;
+            stroke.setColor(color); stroke.setStyle(Paint.Style.STROKE);
+            fill.setColor(color);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
+            stroke.setStrokeWidth(s * 0.07f);
+            RectF body = new RectF(x + s * 0.06f, y + s * 0.28f, x + s * 0.84f, y + s * 0.72f);
+            c.drawRoundRect(body, s * 0.08f, s * 0.08f, stroke);
+            c.drawRoundRect(x + s * 0.87f, y + s * 0.42f, x + s * 0.95f, y + s * 0.58f, s * 0.03f, s * 0.03f, fill);
+            float in = s * 0.08f;
+            float w = (body.width() - 2 * in) * Math.max(0.08f, Math.min(1f, level / 100f));
+            c.drawRoundRect(body.left + in, body.top + in, body.left + in + w, body.bottom - in, s * 0.03f, s * 0.03f, fill);
+        }
+        @Override public void setAlpha(int a) { stroke.setAlpha(a); fill.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { stroke.setColorFilter(cf); fill.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
+    }
+
+    /** Sortie audio : haut-parleur avec ondes. */
+    static class OutputDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), w = new Paint(Paint.ANTI_ALIAS_FLAG);
+        OutputDrawable(int color) {
+            p.setColor(color);
+            w.setColor(color); w.setStyle(Paint.Style.STROKE); w.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()) * 0.55f;
+            float x = b.exactCenterX() - s / 2f, y = b.exactCenterY() - s / 2f;
+            w.setStrokeWidth(s * 0.09f);
+            android.graphics.Path sp = new android.graphics.Path();
+            sp.moveTo(x + s * 0.05f, y + s * 0.36f);
+            sp.lineTo(x + s * 0.25f, y + s * 0.36f);
+            sp.lineTo(x + s * 0.50f, y + s * 0.12f);
+            sp.lineTo(x + s * 0.50f, y + s * 0.88f);
+            sp.lineTo(x + s * 0.25f, y + s * 0.64f);
+            sp.lineTo(x + s * 0.05f, y + s * 0.64f);
+            sp.close();
+            c.drawPath(sp, p);
+            c.drawArc(new RectF(x + s * 0.40f, y + s * 0.28f, x + s * 0.80f, y + s * 0.72f), -50, 100, false, w);
+            c.drawArc(new RectF(x + s * 0.40f, y + s * 0.08f, x + s * 1.00f, y + s * 0.92f), -50, 100, false, w);
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); w.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); w.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
     }
 
     /** Écouteurs intra-auriculaires (deux oreillettes). */
