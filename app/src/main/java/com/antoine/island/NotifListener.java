@@ -216,6 +216,20 @@ public class NotifListener extends NotificationListenerService {
         return prev == null || c > prev;
     }
 
+    /** Nombre de messages d'une appli encore présents dans le volet (sans lire leur contenu). */
+    private int countFor(String pkg) {
+        StatusBarNotification[] all;
+        try { all = getActiveNotifications(); } catch (Exception e) { return 1; }
+        if (all == null) return 1;
+        int items = 0, summary = 0;
+        for (StatusBarNotification sbn : all) {
+            if (!sbn.getPackageName().equals(pkg) || !isMessage(sbn)) continue;
+            if ((sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) summary += countOf(sbn);
+            else items += countOf(sbn);
+        }
+        return Math.max(1, items > 0 ? items : summary);
+    }
+
     /** Relit les notifications présentes : mémorise les messages (sans alerte) et cherche un téléchargement. */
     private void rescan() {
         StatusBarNotification[] all;
@@ -283,7 +297,7 @@ public class NotifListener extends NotificationListenerService {
             IslandService s = IslandService.instance;
             Drawable icon = null;
             try { icon = getPackageManager().getApplicationIcon(sbn.getPackageName()); } catch (Exception ignored) { }
-            if (s != null && s.island != null) s.island.notifyMessage(sbn.getPackageName(), icon);
+            if (s != null && s.island != null) s.island.notifyMessage(sbn.getPackageName(), icon, countFor(sbn.getPackageName()));
         }
         rescan();
     }

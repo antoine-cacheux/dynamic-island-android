@@ -59,7 +59,7 @@ import java.util.List;
  *  - une seule information à la fois ;
  *  - un nouveau message ou la mise en charge remplace le contenu pendant 4 s, puis le précédent revient ;
  *  - hors alertes : musique > téléchargement > batterie des écouteurs ;
- *  - messages : icône de l'appli 3 s uniquement (ni nombre, ni contenu, ni expéditeur, ni objet) ;
+ *  - messages : icône de l'appli + nombre de messages, 3 s (ni contenu, ni expéditeur, ni objet) ;
  *  - appui = agrandir, appui long = ouvrir l'appli, balayage gauche/droite = info suivante (en boucle),
  *    balayage vers le bas = volet de notifications ; la vue agrandie se replie après 5 s sans interaction ;
  *  - masquée quand le téléphone est verrouillé, en plein écran (vidéo, jeu) et en paysage.
@@ -161,6 +161,7 @@ public class IslandView extends FrameLayout {
     private int alertPct;
     private String msgPkg;       // appli du dernier message (affichée 3 s)
     private Drawable msgIcon;
+    private int msgCount;        // messages de cette appli encore dans le volet
     private boolean locked, fullscreen;
 
     private final Runnable endAlert = () -> { alert = Alert.NONE; refresh(true); };
@@ -523,11 +524,12 @@ public class IslandView extends FrameLayout {
         return headset != null && headset.level <= prefs.getInt("headset_low", 30);
     }
 
-    /** Nouveau message : seulement l'icône de l'appli, 3 s dans la pilule (ni nombre, ni contenu). */
-    void notifyMessage(String pkg, Drawable icon) {
+    /** Nouveau message : icône de l'appli à gauche, nombre de messages à droite, 3 s (jamais le contenu). */
+    void notifyMessage(String pkg, Drawable icon, int count) {
         if (!prefs.getBoolean("messages", true) || icon == null) return;
         msgPkg = pkg;
         msgIcon = icon;
+        msgCount = Math.max(1, count);
         showAlert(Alert.MESSAGE);
     }
 
@@ -628,7 +630,10 @@ public class IslandView extends FrameLayout {
         } else if (alert == Alert.HEADSET && headset != null) {
             showHeadsetCompact();
         } else if (showsMessages) {
-            compactLeftImg.setImageDrawable(msgIcon);
+            compactLeftImg.setImageDrawable(msgIcon);                 // à gauche de la caméra
+            compactRightText.setText(msgCount > 99 ? "99+" : String.valueOf(msgCount)); // à droite
+            compactRightText.setTextColor(Color.WHITE);
+            compactRightText.setVisibility(VISIBLE);
         } else if (k == Kind.MUSIC) {
             if (media.art != null) compactLeftImg.setImageBitmap(media.art);
             else compactLeftImg.setImageDrawable(new Glyph(Glyph.PLAY, dp(22)));
