@@ -112,7 +112,9 @@ public class IslandView extends FrameLayout {
     private int holeCx, holeTop, holeH, holeW;
     private final LinearLayout compactLayer;
     private final ImageView compactLeftImg;
-    private final TextView compactRightText;
+    private final TextView compactRightText, msgBadge;
+    private final GradientDrawable msgBadgeBg = new GradientDrawable();
+    private final GradientDrawable playBg = new GradientDrawable();
     private final BarsView compactBars;
     private final RingView compactRing;
 
@@ -127,7 +129,7 @@ public class IslandView extends FrameLayout {
     private final TextView mediaTitle, mediaArtist;
     private final BarsView mediaBars;
     private final SeekBar mediaSeek;
-    private final ImageView btnPlay;
+    private final ImageView btnPlay, btnPrev, btnNext;
     private boolean seeking;
 
     private final LinearLayout headsetLayer;
@@ -143,7 +145,8 @@ public class IslandView extends FrameLayout {
     private final GradientDrawable cbg = new GradientDrawable();
     // couleurs de la vue agrandie (Material You si activé, sinon noir et blanc)
     private int cSurface = Color.BLACK, cOutline = 0xFF2C2C2E, cAccent = Color.WHITE,
-            cText = Color.WHITE, cTextVar = 0xFF8E8E93, cDotOff = 0xFF48484A, cTrack = 0xFF3A3A3C;
+            cText = Color.WHITE, cTextVar = 0xFF8E8E93, cDotOff = 0xFF48484A, cTrack = 0xFF3A3A3C,
+            cOnAccent = Color.BLACK, cError = 0xFFFF453A, cGood = GREEN;
 
     // ---- couche invisible : un toucher ailleurs replie la vue agrandie
     private final View scrim;
@@ -230,6 +233,17 @@ public class IslandView extends FrameLayout {
         compactRightText = text(ctx, 13, Color.WHITE, true);
         compactRightText.setFontFeatureSettings("tnum");
         compactLayer.addView(compactRightText);
+        // nombre de messages : pastille ronde aux couleurs du thème Material You
+        msgBadge = text(ctx, 12, Color.BLACK, true);
+        msgBadge.setGravity(Gravity.CENTER);
+        msgBadge.setIncludeFontPadding(false);
+        msgBadge.setFontFeatureSettings("tnum");
+        msgBadge.setMinWidth(dp(22));
+        msgBadge.setPadding(dp(6), 0, dp(6), 0);
+        msgBadgeBg.setCornerRadius(dp(11));
+        msgBadge.setBackground(msgBadgeBg);
+        msgBadge.setVisibility(GONE);
+        compactLayer.addView(msgBadge, new LinearLayout.LayoutParams(-2, dp(22)));
         compactBars = new BarsView(ctx);
         compactLayer.addView(compactBars, new LinearLayout.LayoutParams(dp(20), dp(16)));
         compactRing = new RingView(ctx);
@@ -253,11 +267,11 @@ public class IslandView extends FrameLayout {
 
         // ================= vue agrandie =================
         card = new CardView(ctx);
-        cbg.setCornerRadius(dp(30));
+        cbg.setCornerRadius(dp(28)); // forme « extra-large » de Material 3
         card.setBackground(cbg);
         card.setClipToOutline(true);
         card.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(30)); }
+            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(28)); }
         });
         card.setVisibility(GONE);
         LinearLayout cardCol = new LinearLayout(ctx);
@@ -305,11 +319,16 @@ public class IslandView extends FrameLayout {
         mediaLayer.addView(mediaSeek, slp);
         LinearLayout ctl = new LinearLayout(ctx);
         ctl.setGravity(Gravity.CENTER);
-        ImageView btnPrev = button(ctx, new Glyph(Glyph.PREV, dp(26)), v -> transport(0));
-        btnPlay = button(ctx, new Glyph(Glyph.PAUSE, dp(34)), v -> transport(1));
-        ImageView btnNext = button(ctx, new Glyph(Glyph.NEXT, dp(26)), v -> transport(2));
+        btnPrev = button(ctx, new Glyph(Glyph.PREV, dp(26)), v -> transport(0));
+        btnPlay = button(ctx, new Glyph(Glyph.PAUSE, dp(22)), v -> transport(1));
+        // lecture / pause : bouton rond plein, comme le lecteur multimédia d'Android
+        playBg.setShape(GradientDrawable.OVAL);
+        btnPlay.setBackground(playBg);
+        btnNext = button(ctx, new Glyph(Glyph.NEXT, dp(26)), v -> transport(2));
         ctl.addView(btnPrev, new LinearLayout.LayoutParams(dp(64), dp(48)));
-        ctl.addView(btnPlay, new LinearLayout.LayoutParams(dp(80), dp(48)));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        plp.leftMargin = plp.rightMargin = dp(12);
+        ctl.addView(btnPlay, plp);
         ctl.addView(btnNext, new LinearLayout.LayoutParams(dp(64), dp(48)));
         mediaLayer.addView(ctl, new LinearLayout.LayoutParams(-1, -2));
 
@@ -381,10 +400,19 @@ public class IslandView extends FrameLayout {
             Palette p = Palette.of(getContext());
             cSurface = p.islandSurface; cOutline = p.islandOutline; cAccent = p.islandAccent;
             cText = p.islandText; cTextVar = p.islandTextVariant; cDotOff = p.islandDotOff; cTrack = p.islandOutline;
+            cOnAccent = p.islandOnAccent; cError = p.islandError; cGood = p.islandAccent;
         } else {
             cSurface = Color.BLACK; cOutline = 0xFF2C2C2E; cAccent = Color.WHITE;
             cText = Color.WHITE; cTextVar = 0xFF8E8E93; cDotOff = 0xFF48484A; cTrack = 0xFF3A3A3C;
+            cOnAccent = Color.BLACK; cError = 0xFFFF453A; cGood = GREEN;
         }
+        msgBadgeBg.setColor(cAccent);
+        msgBadge.setTextColor(cOnAccent);
+        playBg.setColor(cAccent);
+        btnPrev.setImageDrawable(tinted(new Glyph(Glyph.PREV, dp(26)), cText));
+        btnNext.setImageDrawable(tinted(new Glyph(Glyph.NEXT, dp(26)), cText));
+        if (media != null) bindMedia();
+        else btnPlay.setImageDrawable(tinted(new Glyph(Glyph.PLAY, dp(22)), cOnAccent));
         cbg.setColor(cSurface);
         cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
         for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
@@ -622,18 +650,18 @@ public class IslandView extends FrameLayout {
         compactRightText.setVisibility(GONE);
         compactBars.setVisibility(GONE);
         compactRing.setVisibility(GONE);
+        msgBadge.setVisibility(GONE);
         if (alert == Alert.CHARGING) {
-            compactLeftImg.setImageDrawable(new BoltDrawable(GREEN));
+            compactLeftImg.setImageDrawable(new BoltDrawable(cGood));
             compactRightText.setText(alertPct + " %");
-            compactRightText.setTextColor(GREEN);
+            compactRightText.setTextColor(cGood);
             compactRightText.setVisibility(VISIBLE);
         } else if (alert == Alert.HEADSET && headset != null) {
             showHeadsetCompact();
         } else if (showsMessages) {
             compactLeftImg.setImageDrawable(msgIcon);                 // à gauche de la caméra
-            compactRightText.setText(msgCount > 99 ? "99+" : String.valueOf(msgCount)); // à droite
-            compactRightText.setTextColor(Color.WHITE);
-            compactRightText.setVisibility(VISIBLE);
+            msgBadge.setText(msgCount > 99 ? "99+" : String.valueOf(msgCount));      // à droite, dans un cercle
+            msgBadge.setVisibility(VISIBLE);
         } else if (k == Kind.MUSIC) {
             if (media.art != null) compactLeftImg.setImageBitmap(media.art);
             else compactLeftImg.setImageDrawable(new Glyph(Glyph.PLAY, dp(22)));
@@ -643,7 +671,7 @@ public class IslandView extends FrameLayout {
         } else if (k == Kind.DOWNLOAD) {
             compactLeftImg.setImageDrawable(download.icon);
             compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
-            compactRightText.setTextColor(Color.WHITE);
+            compactRightText.setTextColor(cText);
             compactRightText.setVisibility(VISIBLE);
         }
 
@@ -683,8 +711,8 @@ public class IslandView extends FrameLayout {
     }
 
     private int levelColor(int level) {
-        if (level <= prefs.getInt("headset_low", 30)) return level <= 15 ? 0xFFFF453A : 0xFFFFB340;
-        return GREEN;
+        if (level <= prefs.getInt("headset_low", 30)) return cError; // rôle « error » de Material 3
+        return cGood;
     }
 
     private Drawable headsetDrawable(Headset hs) {
@@ -942,7 +970,7 @@ public class IslandView extends FrameLayout {
         mediaArtist.setText(media.artist == null ? "" : media.artist);
         if (media.art != null) mediaArt.setImageBitmap(media.art);
         else mediaArt.setImageDrawable(new Glyph(Glyph.PLAY, dp(40)));
-        btnPlay.setImageDrawable(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(34)));
+        btnPlay.setImageDrawable(tinted(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(22)), cOnAccent));
         int accent = media.art != null ? accentOf(media.art) : cAccent;
         compactBars.setColor(accent);
         mediaBars.setColor(accent);
@@ -1051,8 +1079,13 @@ public class IslandView extends FrameLayout {
         t.setTextColor(color);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        if (bold) t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        t.setTypeface(Palette.font(bold ? 500 : 400)); // Google Sans sur Pixel
         return t;
+    }
+
+    private static Drawable tinted(Drawable d, int color) {
+        d.setColorFilter(new android.graphics.PorterDuffColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN));
+        return d;
     }
 
     private static ImageView roundImage(Context c, float radius) {

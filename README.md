@@ -26,7 +26,7 @@ La vue agrandie se replie après **5 s** sans interaction.
 Alertes caméra / micro, appels, agenda, activités en direct d'Android (minuteurs, livraisons…). La pilule est masquée quand le téléphone est **verrouillé**, en **plein écran** (vidéo, jeu) et en paysage. Elle se **réduit** autour de la caméra quand le volet de notifications est ouvert.
 
 ## Thème
-L'appli suit le thème **Material You** du téléphone : couleurs tirées du fond d'écran / de la palette choisie dans *Fond d'écran et style*, et mode clair / sombre. La vue agrandie de l'île reste sombre (elle prolonge la pilule noire) mais prend la couleur d'accent du thème ; on peut revenir au noir et blanc dans les réglages.
+L'appli suit le thème **Material You** du téléphone : couleurs tirées du fond d'écran / de la palette choisie dans *Fond d'écran et style*, et mode clair / sombre. La pilule reste noire (elle se fond avec la caméra), mais tout ce qu'elle contient suit le thème : pastille du nombre de messages, charge, bague de batterie, bouton lecture/pause rond et plein comme le lecteur d'Android, barre de progression, points de la boucle, police Google Sans, coins Material 3 (28 dp). On peut revenir au noir et blanc dans les réglages.
 
 ## Permissions
 | Permission | Usage |

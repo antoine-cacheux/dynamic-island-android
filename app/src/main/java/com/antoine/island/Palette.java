@@ -14,7 +14,7 @@ final class Palette {
     final int primary, onPrimary, primaryContainer, onPrimaryContainer;
     final int good, error;
     /** Vue agrandie de l'île : toujours sombre (elle prolonge la pilule noire), teintée par le thème. */
-    final int islandSurface, islandOutline, islandAccent, islandText, islandTextVariant, islandDotOff;
+    final int islandSurface, islandOutline, islandAccent, islandOnAccent, islandText, islandTextVariant, islandDotOff, islandError;
 
     private Palette(Context c, boolean forceLight) {
         dark = !forceLight && (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -47,6 +47,8 @@ final class Palette {
         islandSurface = col(c, android.R.color.system_neutral1_900);
         islandOutline = col(c, android.R.color.system_neutral2_700);
         islandAccent = col(c, android.R.color.system_accent1_200);
+        islandOnAccent = col(c, android.R.color.system_accent1_800);
+        islandError = 0xFFFFB4AB; // rôle « error » de Material 3 (thème sombre)
         islandText = col(c, android.R.color.system_neutral1_50);
         islandTextVariant = col(c, android.R.color.system_neutral2_300);
         islandDotOff = col(c, android.R.color.system_neutral2_600);
@@ -60,4 +62,14 @@ final class Palette {
     }
 
     private static int col(Context c, int id) { return c.getColor(id); }
+
+    /** Police du système (Google Sans sur Pixel ; police par défaut ailleurs). */
+    static android.graphics.Typeface font(int weight) {
+        android.graphics.Typeface base = android.graphics.Typeface.create("google-sans-text", android.graphics.Typeface.NORMAL);
+        return android.graphics.Typeface.create(base, weight, false);
+    }
+
+    static android.graphics.Typeface displayFont() {
+        return android.graphics.Typeface.create("google-sans", android.graphics.Typeface.NORMAL);
+    }
 }

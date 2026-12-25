@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
         setContentView(sv);
 
         TextView title = label(Edition.TITLE, 30, pal.onSurface);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTypeface(Palette.displayFont());
         root.addView(title);
         root.addView(label("Une île dynamique autour de la caméra de ton Pixel.", 14, pal.onSurfaceVariant));
 
@@ -294,6 +294,7 @@ public class MainActivity extends Activity {
         Switch s = new Switch(this);
         s.setText(text);
         s.setTextColor(pal.onSurface);
+        s.setTypeface(Palette.font(400));
         android.content.res.ColorStateList thumb = new android.content.res.ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}}, new int[]{pal.onPrimary, pal.outline});
         android.content.res.ColorStateList track = new android.content.res.ColorStateList(
@@ -339,8 +340,10 @@ public class MainActivity extends Activity {
     }
 
     private void header(String s) {
-        TextView t = label(s.toUpperCase(), 12, pal.onSurfaceVariant);
-        t.setPadding(dp(4), dp(24), 0, dp(8));
+        // titre de section Material 3 : couleur primaire, casse normale
+        TextView t = label(s, 14, pal.primary);
+        t.setTypeface(Palette.font(500));
+        t.setPadding(dp(16), dp(28), 0, dp(10));
         root.addView(t);
     }
 
@@ -361,6 +364,7 @@ public class MainActivity extends Activity {
         b.setText(s);
         b.setAllCaps(false);
         b.setTextColor(pal.onPrimary);
+        b.setTypeface(Palette.font(500));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(pal.primary);
         bg.setCornerRadius(dp(24)); // bouton plein Material 3, bords entièrement arrondis
@@ -374,6 +378,7 @@ public class MainActivity extends Activity {
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
+        t.setTypeface(Palette.font(400));
         return t;
     }
 
