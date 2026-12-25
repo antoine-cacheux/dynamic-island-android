@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
         fx.add(toggle("Île activée", "enabled", true));
         fx.add(toggle("Toujours visible au repos (petit cercle autour de la caméra)", "always", true));
         fx.add(toggle("Musique et vidéo", "media", true));
-        fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
+        fx.add(toggle("Nouveaux messages (icône de l'appli 3 s, sans contenu)", "messages", true));
         fx.add(toggle("Téléchargements", "downloads", true));
         fx.add(toggle("Batterie des écouteurs", "headset", true));
         fx.add(toggle("Mise en charge", "charging", true));
@@ -108,9 +108,8 @@ public class MainActivity extends Activity {
         tests.addView(button("Message", v -> {
             IslandView island = Edition.island();
             if (island == null) { toastNotReady(); return; }
-            // aperçu 4 s : icône + compteur, puis retour à l'état réel
-            island.setUnread(getPackageName(), getDrawable(R.drawable.ic_launcher), 2, true);
-            root.postDelayed(Edition::refreshUnread, 4200);
+            // aperçu : icône de l'appli 3 s dans la pilule
+            island.notifyMessage(getPackageName(), getDrawable(R.drawable.ic_launcher));
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         View gap = new View(this);
         tests.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));

@@ -47,7 +47,7 @@ public class IslandService extends AccessibilityService {
         headset = new HeadsetMonitor(this);
         headset.start();
         NotifListener.pushMediaToIsland();
-        NotifListener.recountNow();
+        NotifListener.rescanNow();
         checkWindows();
     }
 

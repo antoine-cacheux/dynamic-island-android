@@ -7,8 +7,8 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 
 ## Ce qui s'affiche (une seule information à la fois)
 - **Au repos** : petit cercle autour de la caméra.
-- **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : icône de l'appli + compteur de non-lus. Quand il n'y a rien d'autre, **aucune pilule** sur la caméra : seulement une **pastille rouge** à sa droite, de la taille des puces de la barre d'état, avec le nombre de messages (appui long = ouvrir l'appli). Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification. Disparaît une fois les messages lus.
-- **Alertes** : un nouveau message ou la mise en charge remplace le contenu **4 s**, puis le précédent revient.
+- **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : à l'arrivée d'un message, l'**icône de l'appli** s'affiche **3 s** dans la pilule, puis le contenu précédent revient. Pas de nombre, jamais de contenu, d'expéditeur ni d'objet, pas de grande notification.
+- **Alertes** : un nouveau message (3 s) ou la mise en charge (4 s) remplace le contenu, puis le précédent revient.
 - **Infos persistantes** : musique / vidéo, téléchargement. Priorité : musique > téléchargement.
 - **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Pilule repliée : image + bague, sans pourcentage (affiché dans la vue agrandie). Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
 
@@ -32,7 +32,7 @@ L'appli suit le thème **Material You** du téléphone : couleurs tirées du fon
 | Permission | Usage |
 |---|---|
 | Service d'accessibilité | Dessiner autour de la caméra, ouvrir le volet de notifications, connaître le type et la position des fenêtres système (volet ouvert, verrouillage, plein écran). Le contenu des fenêtres n'est jamais lu. |
-| Accès aux notifications | Musique en cours, téléchargements, nombre de messages non lus (lecture seule). |
+| Accès aux notifications | Musique en cours, téléchargements, arrivée d'un message (seule l'appli est retenue, lecture seule). |
 | Appareils à proximité (facultatif) | Niveau de batterie des écouteurs Bluetooth. |
 
 L'appli **ne demande pas l'accès Internet** : aucune donnée ne quitte le téléphone.
@@ -55,7 +55,7 @@ gradle assembleRelease
 ## Structure
 - `IslandService` — service d'accessibilité qui héberge les fenêtres overlay.
 - `IslandView` — pilule, carte flottante, animations, gestes.
-- `NotifListener` — sessions média, téléchargements, nombre de messages non lus (lecture seule).
+- `NotifListener` — sessions média, téléchargements, arrivée des messages (lecture seule).
 - `HeadsetMonitor` — batterie et image des écouteurs Bluetooth.
 - `MainActivity` — écran de configuration.
 - `Palette` — couleurs Material You (teintes système d'Android 12+).

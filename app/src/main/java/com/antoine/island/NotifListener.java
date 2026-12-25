@@ -84,7 +84,7 @@ public class NotifListener extends NotificationListenerService {
         try { for (StatusBarNotification sbn : getActiveNotifications()) adoptMediaNotification(sbn); }
         catch (Exception ignored) { }
         refresh();
-        recount(null);
+        rescan();
     }
 
     @Override public void onListenerDisconnected() {
@@ -174,7 +174,7 @@ public class NotifListener extends NotificationListenerService {
         } catch (Exception e) { return pkg; }
     }
 
-    // ------------------------------------------------------------ messages non lus
+    // ------------------------------------------------------------ messages
 
     /** Applis de messagerie / SMS / e-mail reconnues même sans catégorie. */
     private static final java.util.Set<String> MESSAGING = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -195,7 +195,7 @@ public class NotifListener extends NotificationListenerService {
         return MESSAGING.contains(sbn.getPackageName());
     }
 
-    /** Nombre de messages portés par une notification, sans en lire le contenu. */
+    /** Nombre de messages portés par une notification (sert seulement à repérer une mise à jour = nouveau message). */
     private static int countOf(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
         if (n.number > 0) return n.number;
@@ -204,43 +204,32 @@ public class NotifListener extends NotificationListenerService {
         return 1;
     }
 
-    private int lastTotal;
+    /** Notifications de messages déjà vues (clé → nombre de messages), pour ne signaler que les nouveaux. */
+    private final java.util.Map<String, Integer> seen = new java.util.HashMap<>();
 
-    /** Recompte les messages non lus à partir des notifications encore présentes (lues = retirées). */
-    private void recount(StatusBarNotification posted) {
-        IslandService s = IslandService.instance;
+    /** Nouveau message ? Nouvelle notification, ou notification existante qui gagne un message. */
+    private boolean isNewMessage(StatusBarNotification sbn) {
+        if (!isMessage(sbn) || sbn.getPackageName().equals(getPackageName())) return false;
+        if ((sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) return false;
+        int c = countOf(sbn);
+        Integer prev = seen.put(sbn.getKey(), c);
+        return prev == null || c > prev;
+    }
+
+    /** Relit les notifications présentes : mémorise les messages (sans alerte) et cherche un téléchargement. */
+    private void rescan() {
         StatusBarNotification[] all;
         try { all = getActiveNotifications(); } catch (Exception e) { return; }
         if (all == null) return;
-        java.util.Map<String, Integer> perPkg = new java.util.HashMap<>();
-        java.util.Map<String, Integer> summaries = new java.util.HashMap<>();
-        String lastPkg = null;
-        long lastTime = -1;
         Download dl = null;
         long dlTime = -1;
         for (StatusBarNotification sbn : all) {
             if (sbn.getPackageName().equals(getPackageName())) continue;
-            if (isMessage(sbn)) {
-                boolean summary = (sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0;
-                if (summary) summaries.merge(sbn.getPackageName(), countOf(sbn), Integer::sum);
-                else perPkg.merge(sbn.getPackageName(), countOf(sbn), Integer::sum);
-                if (sbn.getPostTime() > lastTime) { lastTime = sbn.getPostTime(); lastPkg = sbn.getPackageName(); }
-            } else if (isDownload(sbn) && sbn.getPostTime() > dlTime) {
-                dlTime = sbn.getPostTime();
-                dl = toDownload(sbn);
-            }
+            if (isMessage(sbn)) seen.put(sbn.getKey(), countOf(sbn));
+            else if (isDownload(sbn) && sbn.getPostTime() > dlTime) { dlTime = sbn.getPostTime(); dl = toDownload(sbn); }
         }
-        // une appli qui ne poste qu'un résumé de groupe compte via ce résumé
-        for (java.util.Map.Entry<String, Integer> e : summaries.entrySet()) perPkg.putIfAbsent(e.getKey(), e.getValue());
-        int total = 0;
-        for (int v : perPkg.values()) total += v;
-        boolean isNew = posted != null && isMessage(posted) && total > lastTotal;
-        lastTotal = total;
-        if (s == null || s.island == null) return;
-        Drawable icon = null;
-        if (lastPkg != null) { try { icon = getPackageManager().getApplicationIcon(lastPkg); } catch (Exception ignored) { } }
-        s.island.setUnread(lastPkg, icon, total, isNew);
-        s.island.setDownload(dl);
+        IslandService s = IslandService.instance;
+        if (s != null && s.island != null) s.island.setDownload(dl);
     }
 
     // ------------------------------------------------------------ téléchargements
@@ -283,17 +272,24 @@ public class NotifListener extends NotificationListenerService {
     }
 
     /** Appelé quand l'île démarre après l'écoute des notifications. */
-    static void recountNow() { if (instance != null) instance.recount(null); }
+    static void rescanNow() { if (instance != null) instance.rescan(); }
 
     // ------------------------------------------------------------ notifications (lecture seule)
     // Les notifications des autres applis ne sont jamais modifiées ni masquées.
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
         if (adoptMediaNotification(sbn)) { refresh(); return; }
-        recount(sbn);
+        if (isNewMessage(sbn)) {
+            IslandService s = IslandService.instance;
+            Drawable icon = null;
+            try { icon = getPackageManager().getApplicationIcon(sbn.getPackageName()); } catch (Exception ignored) { }
+            if (s != null && s.island != null) s.island.notifyMessage(sbn.getPackageName(), icon);
+        }
+        rescan();
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
-        recount(null);
+        seen.remove(sbn.getKey());
+        rescan();
     }
 }

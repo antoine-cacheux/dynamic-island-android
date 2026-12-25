@@ -31,7 +31,7 @@ final class Edition {
                 "Ouvrir Accessibilité", v -> a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
                 t -> a11yStatus = t),
             a.step("3", "Autoriser l'accès aux notifications",
-                "Pour la musique en cours, les téléchargements et le compteur de messages non lus (icône de l'appli + nombre, jamais le contenu). Tes notifications restent inchangées.",
+                "Pour la musique en cours, les téléchargements et l'icône de l'appli quand un message arrive (jamais le contenu). Tes notifications restent inchangées.",
                 "Ouvrir l'accès aux notifications", v -> {
                     Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
                     i.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
@@ -61,9 +61,6 @@ final class Edition {
         IslandService s = IslandService.instance;
         if (s != null) s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
     }
-
-    /** Recompte réel des messages non lus (après un test). */
-    static void refreshUnread() { NotifListener.recountNow(); }
 
     static String mediaStatus() { return "Musique détectée : " + NotifListener.mediaDebug; }
 
