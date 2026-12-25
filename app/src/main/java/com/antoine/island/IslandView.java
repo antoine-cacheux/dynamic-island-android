@@ -84,12 +84,23 @@ public class IslandView extends FrameLayout {
 
     public static class Headset {
         String address, name;
-        int level; // 0..100
+        int level;       // 0..100
+        Bitmap image;    // image choisie par l'utilisateur pour cet appareil (facultatif)
+        boolean earbuds; // écouteurs intra (sinon casque)
+    }
+
+    /** Alerte météo à venir (averse, orage, rafales, neige). */
+    public static class Weather {
+        static final int SHOWER = 1, HEAVY_RAIN = 2, SNOW = 3, WIND = 4, STORM = 5;
+        int type;
+        String title;   // « Averse », « Orage »…
+        String detail;  // « dans 15 min », « jusqu'à 75 km/h »…
+        String shortText; // pour la pilule : « 15 min »
     }
 
     /** Informations persistantes, dans l'ordre de la boucle de balayage. */
-    enum Kind { MUSIC, HEADSET, DOWNLOAD }
-    enum Alert { NONE, MESSAGE, CHARGING }
+    enum Kind { MUSIC, HEADSET, DOWNLOAD, WEATHER }
+    enum Alert { NONE, MESSAGE, CHARGING, HEADSET, WEATHER }
 
     private static final long ALERT_MS = 4000;
     private static final long COLLAPSE_MS = 5000;
@@ -111,6 +122,7 @@ public class IslandView extends FrameLayout {
     private final ImageView compactLeftImg;
     private final TextView compactRightText, badgeText;
     private final BarsView compactBars;
+    private final RingView compactRing;
 
     // ---- vue agrandie (carte flottante détachée)
     private final CardView card;
@@ -128,7 +140,11 @@ public class IslandView extends FrameLayout {
 
     private final LinearLayout headsetLayer;
     private final TextView headsetName, headsetLevel;
-    private final ProgressBar headsetBar;
+    private final RingView headsetRing;
+
+    private final LinearLayout weatherLayer;
+    private final ImageView weatherIcon;
+    private final TextView weatherTitle, weatherDetail;
 
     private final LinearLayout downloadLayer;
     private final ImageView downloadIcon;
@@ -150,6 +166,8 @@ public class IslandView extends FrameLayout {
     private Media media;
     private Headset headset;
     private Download download;
+    private Weather weather;
+    private boolean shadeOpen;           // volet de notifications ouvert : l'île se réduit
     private Kind selected;               // info choisie par balayage
     private Alert alert = Alert.NONE;
     private boolean alertPlugged;
@@ -157,7 +175,7 @@ public class IslandView extends FrameLayout {
     private int unreadTotal;
     private String unreadPkg;
     private Drawable unreadIcon;
-    private boolean locked, fullscreen, sawStatusBar;
+    private boolean locked, fullscreen;
 
     private final Runnable endAlert = () -> { alert = Alert.NONE; refresh(true); };
     private final Runnable collapse = this::closeCard;
@@ -170,9 +188,35 @@ public class IslandView extends FrameLayout {
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
             (p, k) -> { if ("island_theme".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); };
 
+    /**
+     * Verrouillage : masquée dès l'extinction de l'écran, et elle ne revient qu'une fois le
+     * téléphone réellement déverrouillé (USER_PRESENT, ou écran de verrouillage disparu).
+     * À l'allumage, l'écran de verrouillage n'est pas toujours déjà signalé : on revérifie ensuite.
+     */
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { updateLocked(); }
+        @Override public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (Intent.ACTION_USER_PRESENT.equals(a)) { setLocked(false); return; }
+            setLocked(true);
+            if (Intent.ACTION_SCREEN_ON.equals(a)) {
+                for (long d : new long[]{400, 1200, 3000}) h.postDelayed(IslandView.this::checkUnlocked, d);
+            }
+        }
     };
+
+    private boolean keyguardShown() {
+        KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        return (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+    }
+
+    private void checkUnlocked() { setLocked(keyguardShown()); }
+
+    private void setLocked(boolean l) {
+        if (l == locked) return;
+        locked = l;
+        refresh(true);
+    }
 
     public IslandView(Context ctx) { this(ctx, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY); }
 
@@ -210,6 +254,10 @@ public class IslandView extends FrameLayout {
         compactLayer.addView(badgeText, new LinearLayout.LayoutParams(-2, dp(20)));
         compactBars = new BarsView(ctx);
         compactLayer.addView(compactBars, new LinearLayout.LayoutParams(dp(20), dp(16)));
+        compactRing = new RingView(ctx);
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        crlp.leftMargin = dp(6);
+        compactLayer.addView(compactRing, crlp);
         compactLayer.setAlpha(0f);
         compactLayer.setVisibility(GONE);
         addView(compactLayer, new LayoutParams(-1, -1));
@@ -222,16 +270,6 @@ public class IslandView extends FrameLayout {
         });
         setOnTouchListener((v, e) -> pillGd.onTouchEvent(e));
         // Plein écran (vidéo, jeu) : la barre d'état est masquée → on masque l'île
-        // Sécurité : on ne masque que si la barre d'état a déjà été vue visible dans cette fenêtre.
-        // Sinon (fenêtre au-dessus de la barre d'état, sans info fiable), l'île reste affichée.
-        setOnApplyWindowInsetsListener((v, insets) -> {
-            boolean vis = insets.isVisible(WindowInsets.Type.statusBars());
-            if (vis) sawStatusBar = true;
-            boolean fs = sawStatusBar && !vis;
-            if (fs != fullscreen) { fullscreen = fs; refresh(false); }
-            return insets;
-        });
-
         lp = overlayParams(1, 1);
         lp.setTitle("DynamicIsland");
 
@@ -297,26 +335,38 @@ public class IslandView extends FrameLayout {
         ctl.addView(btnNext, new LinearLayout.LayoutParams(dp(64), dp(48)));
         mediaLayer.addView(ctl, new LinearLayout.LayoutParams(-1, -2));
 
-        // -- écouteurs
+        // -- écouteurs : bague de batterie façon widget iOS, en style Material
         headsetLayer = new LinearLayout(ctx);
-        headsetLayer.setOrientation(LinearLayout.VERTICAL);
-        headsetLayer.setPadding(dp(20), dp(16), dp(20), dp(8));
-        LinearLayout hrow = new LinearLayout(ctx);
-        hrow.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView hicon = new ImageView(ctx);
-        hicon.setImageDrawable(new HeadphonesDrawable(Color.WHITE));
-        hrow.addView(hicon, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        headsetLayer.setOrientation(LinearLayout.HORIZONTAL);
+        headsetLayer.setGravity(Gravity.CENTER_VERTICAL);
+        headsetLayer.setPadding(dp(20), dp(16), dp(20), dp(12));
+        headsetRing = new RingView(ctx);
+        headsetLayer.addView(headsetRing, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        LinearLayout htxt = new LinearLayout(ctx);
+        htxt.setOrientation(LinearLayout.VERTICAL);
+        htxt.setPadding(dp(16), 0, dp(8), 0);
         headsetName = text(ctx, 15, Color.WHITE, true);
-        headsetName.setPadding(dp(12), 0, dp(8), 0);
-        hrow.addView(headsetName, new LinearLayout.LayoutParams(0, -2, 1f));
-        headsetLevel = text(ctx, 22, GREEN, false);
+        headsetLevel = text(ctx, 28, GREEN, false);
         headsetLevel.setFontFeatureSettings("tnum");
-        hrow.addView(headsetLevel);
-        headsetLayer.addView(hrow);
-        headsetBar = hbar(ctx);
-        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(-1, dp(6));
-        hblp.topMargin = dp(14);
-        headsetLayer.addView(headsetBar, hblp);
+        htxt.addView(headsetName);
+        htxt.addView(headsetLevel);
+        headsetLayer.addView(htxt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // -- météo
+        weatherLayer = new LinearLayout(ctx);
+        weatherLayer.setOrientation(LinearLayout.HORIZONTAL);
+        weatherLayer.setGravity(Gravity.CENTER_VERTICAL);
+        weatherLayer.setPadding(dp(20), dp(16), dp(20), dp(12));
+        weatherIcon = new ImageView(ctx);
+        weatherLayer.addView(weatherIcon, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        LinearLayout wtxt = new LinearLayout(ctx);
+        wtxt.setOrientation(LinearLayout.VERTICAL);
+        wtxt.setPadding(dp(16), 0, dp(8), 0);
+        weatherTitle = text(ctx, 20, Color.WHITE, true);
+        weatherDetail = text(ctx, 14, 0xFF8E8E93, false);
+        wtxt.addView(weatherTitle);
+        wtxt.addView(weatherDetail);
+        weatherLayer.addView(wtxt, new LinearLayout.LayoutParams(0, -2, 1f));
 
         // -- téléchargement (aucun nom de fichier affiché)
         downloadLayer = new LinearLayout(ctx);
@@ -374,12 +424,15 @@ public class IslandView extends FrameLayout {
         }
         cbg.setColor(cSurface);
         cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
-        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
+        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct, weatherTitle}) t.setTextColor(cText);
+        weatherDetail.setTextColor(cTextVar);
+        bindHeadset();
+        bindWeather();
         mediaArtist.setTextColor(cTextVar);
         mediaSeek.setProgressTintList(ColorStateList.valueOf(cAccent));
         mediaSeek.setThumbTintList(ColorStateList.valueOf(cAccent));
         mediaSeek.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
-        for (ProgressBar b : new ProgressBar[]{headsetBar, downloadBar}) b.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
+        downloadBar.setProgressBackgroundTintList(ColorStateList.valueOf(cTrack));
         downloadBar.setProgressTintList(ColorStateList.valueOf(cAccent));
         downloadBar.setIndeterminateTintList(ColorStateList.valueOf(cAccent));
         bindDots();
@@ -423,7 +476,7 @@ public class IslandView extends FrameLayout {
         return p;
     }
 
-    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer}; }
+    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer, weatherLayer}; }
 
     // ------------------------------------------------------------ cycle de vie
 
@@ -464,14 +517,25 @@ public class IslandView extends FrameLayout {
     }
 
     private void updateLocked() {
-        KeyguardManager km = (KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
-        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-        locked = (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+        locked = keyguardShown();
         refresh(false);
     }
 
-    /** Appelé quand l'écran de réglages s'ouvre : l'état du verrouillage est relu. */
-    void recheck() { updateLocked(); requestApplyInsets(); }
+    /** Relit l'état du verrouillage (ouverture des réglages, changement de fenêtre). */
+    void recheck() { checkUnlocked(); }
+
+    /**
+     * État des fenêtres système, transmis par le service d'accessibilité :
+     * volet de notifications ouvert → l'île se réduit ; barre d'état masquée → plein écran.
+     */
+    void setWindowState(boolean shade, boolean fs) {
+        if (!prefs.getBoolean("shrink_shade", true)) shade = false;
+        boolean changed = shade != shadeOpen || fs != fullscreen;
+        shadeOpen = shade;
+        fullscreen = fs;
+        if (shade && cardOpen) closeCard();
+        if (changed) refresh(true);
+    }
 
     // ------------------------------------------------------------ API publique
 
@@ -487,10 +551,24 @@ public class IslandView extends FrameLayout {
         refresh(true);
     }
 
-    void setHeadset(Headset hs) {
+    /** announce = connexion : la batterie s'affiche une fois (4 s), ensuite seulement en appuyant sur l'île. */
+    void setHeadset(Headset hs, boolean announce) {
         headset = (hs != null && prefs.getBoolean("headset", true)) ? hs : null;
         bindHeadset();
-        refresh(true);
+        if (announce && headset != null) showAlert(Alert.HEADSET);
+        else { if (headset == null && alert == Alert.HEADSET) endAlert.run(); refresh(true); }
+    }
+
+    /** Météo : une averse ou une intempérie arrive (null = rien à signaler). */
+    void setWeather(Weather w, boolean isNew) {
+        weather = (w != null && prefs.getBoolean("weather", true)) ? w : null;
+        bindWeather();
+        if (isNew && weather != null) showAlert(Alert.WEATHER);
+        else { if (weather == null && alert == Alert.WEATHER) endAlert.run(); refresh(true); }
+    }
+
+    private boolean headsetLow() {
+        return headset != null && headset.level <= prefs.getInt("headset_low", 30);
     }
 
     /** Messages non lus : seulement l'icône de la dernière appli et le total. */
@@ -535,7 +613,8 @@ public class IslandView extends FrameLayout {
         if (fullscreen && prefs.getBoolean("hide_fullscreen", true)) why.add("plein écran détecté");
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) why.add("paysage");
         if (!why.isEmpty()) return "masquée : " + TextUtils.join(", ", why);
-        Kind k = currentKind();
+        if (shadeOpen) return "réduite (volet ouvert)";
+        Kind k = compactKind();
         return "affichée" + (k != null ? " (" + k.name().toLowerCase() + ")" : unreadTotal > 0 ? " (messages)" : " (repos)");
     }
 
@@ -544,22 +623,35 @@ public class IslandView extends FrameLayout {
         if (media != null) l.add(Kind.MUSIC);
         if (headset != null) l.add(Kind.HEADSET);
         if (download != null) l.add(Kind.DOWNLOAD);
+        if (weather != null) l.add(Kind.WEATHER);
         return l;
     }
 
-    /** Info persistante affichée : celle choisie par balayage, sinon musique > téléchargement > écouteurs. */
-    private Kind currentKind() {
+    /**
+     * Info affichée dans la pilule : celle choisie par balayage, sinon
+     * musique > téléchargement > météo > écouteurs (seulement si leur batterie est faible).
+     */
+    private Kind compactKind() {
         List<Kind> a = available();
         if (selected != null && a.contains(selected)) return selected;
         if (a.contains(Kind.MUSIC)) return Kind.MUSIC;
         if (a.contains(Kind.DOWNLOAD)) return Kind.DOWNLOAD;
-        if (a.contains(Kind.HEADSET)) return Kind.HEADSET;
+        if (a.contains(Kind.WEATHER)) return Kind.WEATHER;
+        if (a.contains(Kind.HEADSET) && headsetLow()) return Kind.HEADSET;
         return null;
+    }
+
+    /** Info ouverte par un appui : celle de la pilule, sinon la première disponible (ex. écouteurs). */
+    private Kind currentKind() {
+        Kind k = compactKind();
+        if (k != null) return k;
+        List<Kind> a = available();
+        return a.isEmpty() ? null : a.get(0);
     }
 
     private void showAlert(Alert a) {
         alert = a;
-        if (a == Alert.MESSAGE) haptic();
+        if (a == Alert.MESSAGE || a == Alert.WEATHER) haptic();
         h.removeCallbacks(endAlert);
         h.postDelayed(endAlert, ALERT_MS);
         refresh(true);
@@ -570,19 +662,27 @@ public class IslandView extends FrameLayout {
         boolean hidden = islandOff();
         if (hidden && cardOpen) closeCard();
 
-        Kind k = currentKind();
+        Kind k = compactKind();
         boolean showsMessages = alert == Alert.MESSAGE && unreadTotal > 0;
-        boolean idle = !(alert == Alert.CHARGING || showsMessages || k != null || unreadTotal > 0);
+        boolean alertOn = alert == Alert.CHARGING || showsMessages
+                || (alert == Alert.HEADSET && headset != null) || (alert == Alert.WEATHER && weather != null);
+        // volet de notifications ouvert : l'île se réduit autour de la caméra
+        boolean idle = shadeOpen || !(alertOn || k != null || unreadTotal > 0);
 
         compactLeftImg.clearColorFilter();
         compactRightText.setVisibility(GONE);
         badgeText.setVisibility(GONE);
         compactBars.setVisibility(GONE);
+        compactRing.setVisibility(GONE);
         if (alert == Alert.CHARGING) {
             compactLeftImg.setImageDrawable(new BoltDrawable(GREEN));
             compactRightText.setText(alertPct + " %");
             compactRightText.setTextColor(GREEN);
             compactRightText.setVisibility(VISIBLE);
+        } else if (alert == Alert.HEADSET && headset != null) {
+            showHeadsetCompact();
+        } else if (alert == Alert.WEATHER && weather != null) {
+            showWeatherCompact();
         } else if (showsMessages || (k == null && unreadTotal > 0)) {
             compactLeftImg.setImageDrawable(unreadIcon);
             badgeText.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
@@ -592,10 +692,9 @@ public class IslandView extends FrameLayout {
             else compactLeftImg.setImageDrawable(new Glyph(Glyph.PLAY, dp(22)));
             compactBars.setVisibility(VISIBLE);
         } else if (k == Kind.HEADSET) {
-            compactLeftImg.setImageDrawable(new HeadphonesDrawable(Color.WHITE));
-            compactRightText.setText(headset.level + " %");
-            compactRightText.setTextColor(headset.level <= 20 ? 0xFFFF453A : Color.WHITE);
-            compactRightText.setVisibility(VISIBLE);
+            showHeadsetCompact();
+        } else if (k == Kind.WEATHER) {
+            showWeatherCompact();
         } else if (k == Kind.DOWNLOAD) {
             compactLeftImg.setImageDrawable(download.icon);
             compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
@@ -621,19 +720,57 @@ public class IslandView extends FrameLayout {
         else { if (anim != null) anim.cancel(); curW = t[0]; curH = t[1]; curR = t[2]; pushLayout(); }
         compactBars.setPlaying(media != null && media.playing);
 
-        // la vue agrandie suit l'info courante ; elle se ferme si son info disparaît
+        // la vue agrandie suit l'info choisie ; elle se ferme si plus rien n'est disponible
         if (cardOpen) {
-            if (k == null) closeCard();
-            else if (k != cardKind) bindCard(k, true);
+            List<Kind> a = available();
+            if (a.isEmpty() || shadeOpen) closeCard();
+            else if (!a.contains(cardKind)) bindCard(currentKind(), true);
+            else if (selected != null && a.contains(selected) && selected != cardKind) bindCard(selected, true);
             else bindDots();
         }
+    }
+
+    private void showHeadsetCompact() {
+        compactLeftImg.setImageDrawable(headsetDrawable(headset));
+        compactRing.setLevel(headset.level);
+        compactRing.setColors(cTrack, levelColor(headset.level), null);
+        compactRing.setVisibility(VISIBLE);
+        compactRightText.setText(headset.level + " %");
+        compactRightText.setTextColor(levelColor(headset.level));
+        compactRightText.setVisibility(VISIBLE);
+    }
+
+    private void showWeatherCompact() {
+        compactLeftImg.setImageDrawable(new WeatherDrawable(weather.type, weatherColor(weather.type)));
+        compactRightText.setText(weather.shortText);
+        compactRightText.setTextColor(Color.WHITE);
+        compactRightText.setVisibility(VISIBLE);
+    }
+
+    private int levelColor(int level) {
+        if (level <= prefs.getInt("headset_low", 30)) return level <= 15 ? 0xFFFF453A : 0xFFFFB340;
+        return GREEN;
+    }
+
+    private static int weatherColor(int type) {
+        switch (type) {
+            case Weather.STORM: return 0xFFFFD60A;
+            case Weather.WIND: return 0xFFB0E0FF;
+            case Weather.SNOW: return Color.WHITE;
+            default: return 0xFF64B5F6;
+        }
+    }
+
+    private Drawable headsetDrawable(Headset hs) {
+        if (hs.image != null) return new android.graphics.drawable.BitmapDrawable(getResources(), hs.image);
+        return hs.earbuds ? new EarbudsDrawable(Color.WHITE) : new HeadphonesDrawable(Color.WHITE);
     }
 
     // ------------------------------------------------------------ gestes
 
     private void onPillTap() {
         if (cardOpen) { closeCard(); return; }
-        if (currentKind() != null) openCard();
+        if (!shadeOpen && currentKind() != null) openCard();
         else animateTo(curW + dp(12), curH + dp(3), (curH + dp(3)) / 2f, 160, () -> refresh(true)); // petit rebond
     }
 
@@ -655,7 +792,7 @@ public class IslandView extends FrameLayout {
     private void cycle(int dir) {
         List<Kind> a = available();
         if (a.size() < 2) return;
-        Kind cur = currentKind();
+        Kind cur = cardOpen ? cardKind : currentKind();
         int i = Math.max(0, a.indexOf(cur));
         selected = a.get((i + dir + a.size()) % a.size());
         h.removeCallbacks(endAlert);
@@ -671,7 +808,7 @@ public class IslandView extends FrameLayout {
         Context c = getContext();
         try {
             if (alert == Alert.CHARGING) { startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return; }
-            Kind k = currentKind();
+            Kind k = cardOpen ? cardKind : alert == Alert.HEADSET ? Kind.HEADSET : alert == Alert.WEATHER ? Kind.WEATHER : currentKind();
             if ((alert == Alert.MESSAGE || k == null) && unreadPkg != null) { launch(unreadPkg); return; }
             if (k == Kind.MUSIC) {
                 if (media.controller != null && media.controller.getSessionActivity() != null) sendPending(media.controller.getSessionActivity());
@@ -680,6 +817,10 @@ public class IslandView extends FrameLayout {
                 if (download.content != null) sendPending(download.content); else launch(download.pkg);
             } else if (k == Kind.HEADSET) {
                 startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            } else if (k == Kind.WEATHER) {
+                Intent wi = getContext().getPackageManager().getLaunchIntentForPackage("com.google.android.apps.weather");
+                if (wi != null) startActivity(wi);
+                else startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=m%C3%A9t%C3%A9o")));
             }
         } catch (Exception ignored) { }
         closeCard();
@@ -731,10 +872,12 @@ public class IslandView extends FrameLayout {
 
     private void bindCard(Kind k, boolean crossfade) {
         cardKind = k;
-        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer : downloadLayer;
+        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer
+                : k == Kind.WEATHER ? weatherLayer : downloadLayer;
         if (k == Kind.MUSIC) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
         if (k == Kind.HEADSET) bindHeadset();
         if (k == Kind.DOWNLOAD) bindDownload();
+        if (k == Kind.WEATHER) bindWeather();
         for (View v : cardLayers()) {
             if (v == show) {
                 v.setVisibility(VISIBLE);
@@ -893,9 +1036,16 @@ public class IslandView extends FrameLayout {
         if (headset == null) return;
         headsetName.setText(headset.name == null ? "Écouteurs" : headset.name);
         headsetLevel.setText(headset.level + " %");
-        headsetLevel.setTextColor(headset.level <= 20 ? 0xFFFF453A : GREEN);
-        headsetBar.setProgress(headset.level * 10);
-        headsetBar.setProgressTintList(ColorStateList.valueOf(headset.level <= 20 ? 0xFFFF453A : GREEN));
+        headsetLevel.setTextColor(levelColor(headset.level));
+        headsetRing.setLevel(headset.level);
+        headsetRing.setColors(cTrack, levelColor(headset.level), headsetDrawable(headset));
+    }
+
+    private void bindWeather() {
+        if (weather == null) return;
+        weatherIcon.setImageDrawable(new WeatherDrawable(weather.type, weatherColor(weather.type)));
+        weatherTitle.setText(weather.title);
+        weatherDetail.setText(weather.detail);
     }
 
     private void bindDownload() {
@@ -1110,6 +1260,142 @@ public class IslandView extends FrameLayout {
         }
         @Override public void setAlpha(int a) { stroke.setAlpha(a); fill.setAlpha(a); }
         @Override public void setColorFilter(android.graphics.ColorFilter cf) { stroke.setColorFilter(cf); fill.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
+    }
+
+    /**
+     * Bague de batterie (comme le widget Batteries d'iOS) au style Material 3 :
+     * extrémités arrondies et petit espace entre l'indicateur et la piste.
+     */
+    static class RingView extends View {
+        private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), ind = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private int level;
+        private Drawable center;
+        RingView(Context c) {
+            super(c);
+            for (Paint p : new Paint[]{track, ind}) { p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); }
+            track.setColor(0xFF3A3A3C);
+            ind.setColor(0xFF30D158);
+        }
+        void setLevel(int l) { level = Math.max(0, Math.min(100, l)); invalidate(); }
+        void setColors(int trackColor, int indicator, Drawable centerDrawable) {
+            track.setColor(trackColor); ind.setColor(indicator); center = centerDrawable; invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            float s = Math.min(getWidth(), getHeight());
+            float sw = s * 0.11f;
+            float x = (getWidth() - s) / 2f + sw / 2f, y = (getHeight() - s) / 2f + sw / 2f;
+            r.set(x, y, x + s - sw, y + s - sw);
+            track.setStrokeWidth(sw); ind.setStrokeWidth(sw);
+            float sweep = 360f * level / 100f;
+            // l'arrondi des extrémités déborde : on laisse un espace égal à l'épaisseur + 4°
+            float gap = (float) Math.toDegrees(sw / (r.width() / 2f)) + 4f;
+            if (level <= 0) c.drawArc(r, 0, 360, false, track);
+            else if (level >= 100) c.drawArc(r, -90, 360, false, ind);
+            else {
+                float is = Math.max(0.1f, sweep - gap / 2f);
+                c.drawArc(r, -90 + gap / 4f, is, false, ind);
+                float ts = 360f - sweep - gap;
+                if (ts > 0) c.drawArc(r, -90 + sweep + gap / 2f, ts, false, track);
+            }
+            if (center != null) {
+                int in = Math.round(sw * 1.9f);
+                int left = Math.round(r.left - sw / 2f) + in, top = Math.round(r.top - sw / 2f) + in;
+                int size = Math.round(s) - 2 * in;
+                center.setBounds(left, top, left + size, top + size);
+                c.save();
+                android.graphics.Path clip = new android.graphics.Path();
+                clip.addCircle(left + size / 2f, top + size / 2f, size / 2f, android.graphics.Path.Direction.CW);
+                c.clipPath(clip);
+                center.draw(c);
+                c.restore();
+            }
+        }
+    }
+
+    /** Écouteurs intra-auriculaires (deux oreillettes). */
+    static class EarbudsDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        EarbudsDrawable(int color) { p.setColor(color); }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
+            for (int side = 0; side < 2; side++) {
+                float cx = x + s * (side == 0 ? 0.30f : 0.70f);
+                c.drawCircle(cx, y + s * 0.38f, s * 0.17f, p);
+                float sx = cx + (side == 0 ? s * 0.02f : -s * 0.10f);
+                c.drawRoundRect(sx, y + s * 0.40f, sx + s * 0.08f, y + s * 0.86f, s * 0.04f, s * 0.04f, p);
+            }
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 64; }
+        @Override public int getIntrinsicHeight() { return 64; }
+    }
+
+    /** Pictogrammes météo : nuage + pluie / neige / éclair, ou vent. */
+    static class WeatherDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int type;
+        WeatherDrawable(int type, int color) {
+            this.type = type;
+            p.setColor(Color.WHITE);
+            stroke.setColor(color);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
+            stroke.setStrokeWidth(s * 0.08f);
+            if (type == Weather.WIND) {
+                android.graphics.Path w = new android.graphics.Path();
+                w.moveTo(x + s * 0.10f, y + s * 0.35f); w.lineTo(x + s * 0.65f, y + s * 0.35f);
+                w.quadTo(x + s * 0.85f, y + s * 0.35f, x + s * 0.82f, y + s * 0.20f);
+                w.moveTo(x + s * 0.10f, y + s * 0.55f); w.lineTo(x + s * 0.80f, y + s * 0.55f);
+                w.moveTo(x + s * 0.10f, y + s * 0.75f); w.lineTo(x + s * 0.55f, y + s * 0.75f);
+                w.quadTo(x + s * 0.75f, y + s * 0.75f, x + s * 0.72f, y + s * 0.90f);
+                stroke.setStyle(Paint.Style.STROKE);
+                c.drawPath(w, stroke);
+                return;
+            }
+            // nuage
+            c.drawCircle(x + s * 0.35f, y + s * 0.40f, s * 0.17f, p);
+            c.drawCircle(x + s * 0.58f, y + s * 0.33f, s * 0.22f, p);
+            c.drawRoundRect(x + s * 0.14f, y + s * 0.38f, x + s * 0.86f, y + s * 0.58f, s * 0.10f, s * 0.10f, p);
+            if (type == Weather.STORM) {
+                Paint f = new Paint(Paint.ANTI_ALIAS_FLAG);
+                f.setColor(stroke.getColor());
+                android.graphics.Path bolt = new android.graphics.Path();
+                bolt.moveTo(x + s * 0.55f, y + s * 0.58f);
+                bolt.lineTo(x + s * 0.38f, y + s * 0.80f);
+                bolt.lineTo(x + s * 0.50f, y + s * 0.80f);
+                bolt.lineTo(x + s * 0.42f, y + s * 0.98f);
+                bolt.lineTo(x + s * 0.66f, y + s * 0.72f);
+                bolt.lineTo(x + s * 0.54f, y + s * 0.72f);
+                bolt.close();
+                c.drawPath(bolt, f);
+            } else if (type == Weather.SNOW) {
+                Paint f = new Paint(Paint.ANTI_ALIAS_FLAG);
+                f.setColor(stroke.getColor());
+                for (float fx : new float[]{0.30f, 0.50f, 0.70f}) {
+                    c.drawCircle(x + s * fx, y + s * 0.72f, s * 0.045f, f);
+                    c.drawCircle(x + s * (fx - 0.08f), y + s * 0.88f, s * 0.045f, f);
+                }
+            } else {
+                int n = type == Weather.HEAVY_RAIN ? 4 : 3;
+                for (int i = 0; i < n; i++) {
+                    float dx = x + s * (0.28f + i * (0.48f / (n - 1)));
+                    c.drawLine(dx, y + s * 0.68f, dx - s * 0.07f, y + s * 0.90f, stroke);
+                }
+            }
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); stroke.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); stroke.setColorFilter(cf); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return 64; }
         @Override public int getIntrinsicHeight() { return 64; }

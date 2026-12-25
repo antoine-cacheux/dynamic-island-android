@@ -25,7 +25,9 @@ public class MainActivity extends Activity {
     static final String PREFS = "island";
     private SharedPreferences prefs;
     private LinearLayout root;
-    private TextView mediaStatus, btStatus;
+    private TextView mediaStatus, btStatus, wxStatus;
+    private LinearLayout headsetList;
+    private String pickingFor; // adresse de l'appareil dont on choisit l'image
     Palette pal;
 
     @Override protected void onCreate(Bundle b) {
@@ -62,6 +64,9 @@ public class MainActivity extends Activity {
         steps.add(step(String.valueOf(steps.size() + 1), "Batterie des écouteurs (facultatif)",
                 "Autorisation « Appareils à proximité » : sert uniquement à lire le niveau de batterie des écouteurs Bluetooth connectés.",
                 "Autoriser", v -> requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 2), t -> btStatus = t));
+        steps.add(step(String.valueOf(steps.size() + 1), "Alertes météo (facultatif)",
+                "Position approximative (à ~5 km près) envoyée au service gratuit Open-Meteo pour prévoir averses, orages, rafales et neige dans l'heure. Rien d'autre ne quitte le téléphone.",
+                "Autoriser la position", v -> requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 3), t -> wxStatus = t));
         card(steps.toArray(new View[0]));
 
         header("Fonctions");
@@ -72,11 +77,24 @@ public class MainActivity extends Activity {
         fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
         fx.add(toggle("Téléchargements", "downloads", true));
         fx.add(toggle("Batterie des écouteurs", "headset", true));
+        fx.add(toggle("Alertes météo (averse, orage, rafales, neige)", "weather", true));
         fx.add(toggle("Mise en charge", "charging", true));
         fx.add(toggle("Masquer en plein écran (vidéo, jeu)", "hide_fullscreen", true));
+        fx.add(toggle("Réduire l'île quand le volet de notifications est ouvert", "shrink_shade", true));
         fx.add(toggle("Couleurs du thème dans la vue agrandie", "island_theme", true));
         fx.add(toggle("Retour haptique", "haptics", true));
         card(fx.toArray(new View[0]));
+
+        header("Écouteurs");
+        headsetList = new LinearLayout(this);
+        headsetList.setOrientation(LinearLayout.VERTICAL);
+        card(
+            label("La batterie s'affiche une fois à la connexion, puis en appuyant sur l'île. "
+                    + "Elle reste dans la pilule seulement quand elle est faible.", 13, pal.onSurfaceVariant),
+            slider("Batterie faible à partir de", "headset_low", 30, 10, 50, " %", null),
+            label("\nImage de tes écouteurs (photo ou capture de l'image affichée par Android à la connexion) :", 13, pal.onSurfaceVariant),
+            headsetList
+        );
 
         header("Ajustement autour de la caméra");
         card(
@@ -107,6 +125,32 @@ public class MainActivity extends Activity {
             island.showCharging(true, bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(tests);
+        LinearLayout tests2 = new LinearLayout(this);
+        tests2.setOrientation(LinearLayout.HORIZONTAL);
+        tests2.setPadding(0, dp(10), 0, 0);
+        tests2.addView(button("Écouteurs", v -> {
+            IslandView island = Edition.island();
+            if (island == null) { toastNotReady(); return; }
+            IslandView.Headset hs = new IslandView.Headset();
+            java.util.List<android.bluetooth.BluetoothDevice> bonded = HeadsetMonitor.bondedAudio(this);
+            hs.name = bonded.isEmpty() ? "Écouteurs" : HeadsetMonitor.nameOf(bonded.get(0));
+            hs.address = bonded.isEmpty() ? "00:00:00:00:00:00" : bonded.get(0).getAddress();
+            hs.image = HeadsetMonitor.loadImage(this, hs.address);
+            hs.earbuds = true;
+            hs.level = 72;
+            island.setHeadset(hs, true);
+            root.postDelayed(() -> { if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.reloadImages(); else island.setHeadset(null, false); }, 4200);
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        tests2.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+        tests2.addView(button("Météo", v -> {
+            IslandView island = Edition.island();
+            if (island == null) { toastNotReady(); return; }
+            IslandView.Weather w = new IslandView.Weather();
+            w.type = IslandView.Weather.SHOWER; w.title = "Averse"; w.detail = "dans 15 min"; w.shortText = "15 min";
+            island.setWeather(w, true);
+            root.postDelayed(() -> { if (WeatherMonitor.instance != null) WeatherMonitor.instance.redeliver(); else island.setWeather(null, false); }, 4200);
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        root.addView(tests2);
 
 
 
@@ -125,6 +169,82 @@ public class MainActivity extends Activity {
         if (Edition.island() != null) Edition.island().recheck();
         refreshMediaStatus();
         if (btStatus != null) status(btStatus, HeadsetMonitor.permitted(this));
+        if (wxStatus != null) status(wxStatus, WeatherMonitor.permitted(this));
+        if (WeatherMonitor.permitted(this)) WeatherMonitor.requestFreshLocation(this, () -> {
+            if (WeatherMonitor.instance != null) WeatherMonitor.instance.fetch();
+        });
+        buildHeadsetList();
+    }
+
+    /** Liste des écouteurs appairés, avec le choix d'une image pour chacun. */
+    private void buildHeadsetList() {
+        if (headsetList == null) return;
+        headsetList.removeAllViews();
+        java.util.List<android.bluetooth.BluetoothDevice> devs = HeadsetMonitor.bondedAudio(this);
+        if (devs.isEmpty()) {
+            headsetList.addView(label(HeadsetMonitor.permitted(this)
+                    ? "Aucun écouteur appairé." : "Autorise d'abord « Appareils à proximité » (Configuration).", 13, pal.onSurfaceVariant));
+            return;
+        }
+        for (android.bluetooth.BluetoothDevice d : devs) {
+            String addr = d.getAddress();
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(4));
+            android.widget.ImageView img = new android.widget.ImageView(this);
+            android.graphics.Bitmap bm = HeadsetMonitor.loadImage(this, addr);
+            if (bm != null) img.setImageBitmap(bm);
+            else img.setImageDrawable(new IslandView.HeadphonesDrawable(pal.onSurfaceVariant));
+            row.addView(img, new LinearLayout.LayoutParams(dp(40), dp(40)));
+            TextView n = label(HeadsetMonitor.nameOf(d), 15, pal.onSurface);
+            n.setPadding(dp(12), 0, dp(8), 0);
+            row.addView(n, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (bm != null) {
+                Button rm = button("Retirer", v -> {
+                    HeadsetMonitor.imageFile(this, addr).delete();
+                    if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.reloadImages();
+                    buildHeadsetList();
+                });
+                row.addView(rm);
+                row.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+            }
+            row.addView(button(bm == null ? "Choisir une image" : "Changer", v -> {
+                pickingFor = addr;
+                // sélecteur de photos d'Android : aucune autorisation d'accès aux fichiers nécessaire
+                Intent i = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+                i.setType("image/*");
+                try { startActivityForResult(i, 10); }
+                catch (Exception e) { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 10); }
+            }));
+            headsetList.addView(row);
+        }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != 10 || res != RESULT_OK || data == null || data.getData() == null || pickingFor == null) return;
+        try {
+            android.graphics.Bitmap src = android.graphics.ImageDecoder.decodeBitmap(
+                    android.graphics.ImageDecoder.createSource(getContentResolver(), data.getData()),
+                    (dec, info, s) -> {
+                        int w = info.getSize().getWidth(), hgt = info.getSize().getHeight();
+                        float k = Math.min(1f, 256f / Math.max(w, hgt));
+                        dec.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(hgt * k)));
+                        dec.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    });
+            // recadrage carré centré
+            int side = Math.min(src.getWidth(), src.getHeight());
+            android.graphics.Bitmap sq = android.graphics.Bitmap.createBitmap(src,
+                    (src.getWidth() - side) / 2, (src.getHeight() - side) / 2, side, side);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(HeadsetMonitor.imageFile(this, pickingFor))) {
+                sq.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+            }
+            if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.reloadImages();
+        } catch (Exception e) {
+            android.widget.Toast.makeText(this, "Image illisible", android.widget.Toast.LENGTH_SHORT).show();
+        }
+        pickingFor = null;
+        buildHeadsetList();
     }
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -132,7 +252,8 @@ public class MainActivity extends Activity {
         if (mediaStatus == null) return;
         IslandView isl = Edition.island();
         String ms = "Île : " + (isl == null ? "service d'accessibilité non connecté" : isl.stateDebug())
-                + "\n" + Edition.mediaStatus();
+                + "\n" + Edition.mediaStatus()
+                + "\nMétéo : " + (prefs.getBoolean("weather", true) ? WeatherMonitor.status : "désactivée");
         mediaStatus.setVisibility(ms == null ? View.GONE : View.VISIBLE);
         if (ms != null) mediaStatus.setText(ms);
         ui.removeCallbacksAndMessages(null);

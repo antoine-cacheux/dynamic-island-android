@@ -6,18 +6,29 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.List;
 
 /**
- * Le service d'accessibilité sert uniquement à obtenir une fenêtre TYPE_ACCESSIBILITY_OVERLAY
- * (la seule qui puisse se dessiner autour de la caméra, par-dessus la barre d'état)
- * et à ouvrir le volet de notifications sur un balayage vers le bas. Aucun contenu d'écran n'est lu.
+ * Le service d'accessibilité sert à :
+ *  - obtenir une fenêtre TYPE_ACCESSIBILITY_OVERLAY (la seule qui puisse se dessiner autour de la caméra) ;
+ *  - ouvrir le volet de notifications sur un balayage vers le bas ;
+ *  - connaître le type et la position des fenêtres système (volet ouvert, verrouillage, plein écran).
+ * Le contenu des fenêtres (textes, boutons…) n'est jamais lu.
  */
 public class IslandService extends AccessibilityService {
     static IslandService instance;
     IslandView island;
     private HeadsetMonitor headset;
+    private WeatherMonitor weather;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private boolean sawStatusBar;
 
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -27,18 +38,55 @@ public class IslandService extends AccessibilityService {
         }
     };
 
+    private final BroadcastReceiver screenOn = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { if (weather != null) weather.onScreenOn(); }
+    };
+
+    private final Runnable checkWindows = this::checkWindows;
+
     @Override protected void onServiceConnected() {
         instance = this;
         island = new IslandView(this);
         island.attach();
         registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
+        registerReceiver(screenOn, new IntentFilter(Intent.ACTION_USER_PRESENT));
         headset = new HeadsetMonitor(this);
         headset.start();
+        weather = new WeatherMonitor(this);
+        weather.start();
         NotifListener.pushMediaToIsland();
         NotifListener.recountNow();
+        checkWindows();
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        // on regroupe les évènements : une seule lecture de la liste des fenêtres toutes les 80 ms
+        h.removeCallbacks(checkWindows);
+        h.postDelayed(checkWindows, 80);
+    }
+
+    /** Lit seulement le type et la position des fenêtres (jamais leur contenu). */
+    private void checkWindows() {
+        if (island == null) return;
+        List<AccessibilityWindowInfo> ws;
+        try { ws = getWindows(); } catch (Exception e) { return; }
+        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+        boolean statusBar = false, shade = false;
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : ws) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+            w.getBoundsInScreen(r);
+            if (r.width() < sw * 0.8f || r.top > sh * 0.08f) continue; // barre de navigation, volume…
+            if (r.height() > sh * 0.5f) shade = true;                    // volet de notifications (ou verrouillage)
+            else if (r.height() < sh * 0.12f) statusBar = true;          // barre d'état
+        }
+        if (statusBar) sawStatusBar = true;
+        // plein écran (vidéo, jeu) = plus de barre d'état ; seulement si on a déjà su la repérer
+        boolean fullscreen = sawStatusBar && !statusBar && !shade;
+        island.recheck();
+        island.setWindowState(shade, fullscreen);
+    }
+
     @Override public void onInterrupt() { }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -47,8 +95,11 @@ public class IslandService extends AccessibilityService {
     }
 
     @Override public void onDestroy() {
+        h.removeCallbacksAndMessages(null);
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
+        try { unregisterReceiver(screenOn); } catch (Exception ignored) { }
         if (headset != null) headset.stop();
+        if (weather != null) weather.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;

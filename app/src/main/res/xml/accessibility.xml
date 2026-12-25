@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  canRetrieveWindowContent + flagRetrieveInteractiveWindows : nécessaires pour obtenir la LISTE des
+  fenêtres (type et position) et savoir si le volet de notifications est ouvert, si l'écran de
+  verrouillage est affiché ou si une appli est en plein écran. Le contenu des fenêtres n'est jamais lu.
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeAnnouncement"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:canRetrieveWindowContent="false"
-    android:notificationTimeout="200"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="100"
     android:description="@string/a11y_desc"/>

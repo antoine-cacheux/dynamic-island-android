@@ -27,7 +27,7 @@ final class Edition {
                 "Ouvrir les infos de l'appli", v -> a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + a.getPackageName()))), null),
             a.step("2", "Activer le service d'accessibilité",
-                "Accessibilité → Applis téléchargées → Dynamic Island → activer. Il sert seulement à dessiner au-dessus de la barre d'état.",
+                "Accessibilité → Applis téléchargées → Dynamic Island → activer. Il sert à dessiner autour de la caméra et à savoir si le volet, l'écran de verrouillage ou une appli en plein écran est affiché (position des fenêtres seulement, jamais leur contenu).",
                 "Ouvrir Accessibilité", v -> a.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
                 t -> a11yStatus = t),
             a.step("3", "Autoriser l'accès aux notifications",
@@ -69,8 +69,9 @@ final class Edition {
 
     static String help() {
         return "Gestes : appui = agrandir (et régler la progression d'une musique ou d'une vidéo) · appui long = ouvrir l'appli · "
-             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement) · balayage vers le bas = volet de notifications. "
-             + "La vue agrandie se replie seule après 5 s. L'île se masque quand le téléphone est verrouillé et en plein écran.";
+             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement, météo) · balayage vers le bas = volet de notifications. "
+             + "La vue agrandie se replie seule après 5 s. L'île se réduit quand le volet est ouvert, et se masque quand le téléphone "
+             + "est verrouillé ou en plein écran.";
     }
 
     private Edition() { }
