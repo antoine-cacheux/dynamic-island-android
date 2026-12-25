@@ -89,18 +89,9 @@ public class IslandView extends FrameLayout {
         boolean earbuds; // écouteurs intra (sinon casque)
     }
 
-    /** Alerte météo à venir (averse, orage, rafales, neige). */
-    public static class Weather {
-        static final int SHOWER = 1, HEAVY_RAIN = 2, SNOW = 3, WIND = 4, STORM = 5;
-        int type;
-        String title;   // « Averse », « Orage »…
-        String detail;  // « dans 15 min », « jusqu'à 75 km/h »…
-        String shortText; // pour la pilule : « 15 min »
-    }
-
     /** Informations persistantes, dans l'ordre de la boucle de balayage. */
-    enum Kind { MUSIC, HEADSET, DOWNLOAD, WEATHER }
-    enum Alert { NONE, MESSAGE, CHARGING, HEADSET, WEATHER }
+    enum Kind { MUSIC, HEADSET, DOWNLOAD }
+    enum Alert { NONE, MESSAGE, CHARGING, HEADSET }
 
     private static final long ALERT_MS = 4000;
     private static final long COLLAPSE_MS = 5000;
@@ -142,10 +133,6 @@ public class IslandView extends FrameLayout {
     private final TextView headsetName, headsetLevel;
     private final RingView headsetRing;
 
-    private final LinearLayout weatherLayer;
-    private final ImageView weatherIcon;
-    private final TextView weatherTitle, weatherDetail;
-
     private final LinearLayout downloadLayer;
     private final ImageView downloadIcon;
     private final TextView downloadApp, downloadPct;
@@ -166,7 +153,6 @@ public class IslandView extends FrameLayout {
     private Media media;
     private Headset headset;
     private Download download;
-    private Weather weather;
     private boolean shadeOpen;           // volet de notifications ouvert : l'île se réduit
     private Kind selected;               // info choisie par balayage
     private Alert alert = Alert.NONE;
@@ -352,22 +338,6 @@ public class IslandView extends FrameLayout {
         htxt.addView(headsetLevel);
         headsetLayer.addView(htxt, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        // -- météo
-        weatherLayer = new LinearLayout(ctx);
-        weatherLayer.setOrientation(LinearLayout.HORIZONTAL);
-        weatherLayer.setGravity(Gravity.CENTER_VERTICAL);
-        weatherLayer.setPadding(dp(20), dp(16), dp(20), dp(12));
-        weatherIcon = new ImageView(ctx);
-        weatherLayer.addView(weatherIcon, new LinearLayout.LayoutParams(dp(56), dp(56)));
-        LinearLayout wtxt = new LinearLayout(ctx);
-        wtxt.setOrientation(LinearLayout.VERTICAL);
-        wtxt.setPadding(dp(16), 0, dp(8), 0);
-        weatherTitle = text(ctx, 20, Color.WHITE, true);
-        weatherDetail = text(ctx, 14, 0xFF8E8E93, false);
-        wtxt.addView(weatherTitle);
-        wtxt.addView(weatherDetail);
-        weatherLayer.addView(wtxt, new LinearLayout.LayoutParams(0, -2, 1f));
-
         // -- téléchargement (aucun nom de fichier affiché)
         downloadLayer = new LinearLayout(ctx);
         downloadLayer.setOrientation(LinearLayout.VERTICAL);
@@ -424,10 +394,8 @@ public class IslandView extends FrameLayout {
         }
         cbg.setColor(cSurface);
         cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
-        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct, weatherTitle}) t.setTextColor(cText);
-        weatherDetail.setTextColor(cTextVar);
+        for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
         bindHeadset();
-        bindWeather();
         mediaArtist.setTextColor(cTextVar);
         mediaSeek.setProgressTintList(ColorStateList.valueOf(cAccent));
         mediaSeek.setThumbTintList(ColorStateList.valueOf(cAccent));
@@ -476,7 +444,7 @@ public class IslandView extends FrameLayout {
         return p;
     }
 
-    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer, weatherLayer}; }
+    private View[] cardLayers() { return new View[]{mediaLayer, headsetLayer, downloadLayer}; }
 
     // ------------------------------------------------------------ cycle de vie
 
@@ -559,14 +527,6 @@ public class IslandView extends FrameLayout {
         else { if (headset == null && alert == Alert.HEADSET) endAlert.run(); refresh(true); }
     }
 
-    /** Météo : une averse ou une intempérie arrive (null = rien à signaler). */
-    void setWeather(Weather w, boolean isNew) {
-        weather = (w != null && prefs.getBoolean("weather", true)) ? w : null;
-        bindWeather();
-        if (isNew && weather != null) showAlert(Alert.WEATHER);
-        else { if (weather == null && alert == Alert.WEATHER) endAlert.run(); refresh(true); }
-    }
-
     private boolean headsetLow() {
         return headset != null && headset.level <= prefs.getInt("headset_low", 30);
     }
@@ -623,20 +583,18 @@ public class IslandView extends FrameLayout {
         if (media != null) l.add(Kind.MUSIC);
         if (headset != null) l.add(Kind.HEADSET);
         if (download != null) l.add(Kind.DOWNLOAD);
-        if (weather != null) l.add(Kind.WEATHER);
         return l;
     }
 
     /**
      * Info affichée dans la pilule : celle choisie par balayage, sinon
-     * musique > téléchargement > météo > écouteurs (seulement si leur batterie est faible).
+     * musique > téléchargement > écouteurs (seulement si leur batterie est faible).
      */
     private Kind compactKind() {
         List<Kind> a = available();
         if (selected != null && a.contains(selected)) return selected;
         if (a.contains(Kind.MUSIC)) return Kind.MUSIC;
         if (a.contains(Kind.DOWNLOAD)) return Kind.DOWNLOAD;
-        if (a.contains(Kind.WEATHER)) return Kind.WEATHER;
         if (a.contains(Kind.HEADSET) && headsetLow()) return Kind.HEADSET;
         return null;
     }
@@ -651,7 +609,7 @@ public class IslandView extends FrameLayout {
 
     private void showAlert(Alert a) {
         alert = a;
-        if (a == Alert.MESSAGE || a == Alert.WEATHER) haptic();
+        if (a == Alert.MESSAGE) haptic();
         h.removeCallbacks(endAlert);
         h.postDelayed(endAlert, ALERT_MS);
         refresh(true);
@@ -665,7 +623,7 @@ public class IslandView extends FrameLayout {
         Kind k = compactKind();
         boolean showsMessages = alert == Alert.MESSAGE && unreadTotal > 0;
         boolean alertOn = alert == Alert.CHARGING || showsMessages
-                || (alert == Alert.HEADSET && headset != null) || (alert == Alert.WEATHER && weather != null);
+                || (alert == Alert.HEADSET && headset != null);
         // volet de notifications ouvert : l'île se réduit autour de la caméra
         boolean idle = shadeOpen || !(alertOn || k != null || unreadTotal > 0);
 
@@ -681,8 +639,6 @@ public class IslandView extends FrameLayout {
             compactRightText.setVisibility(VISIBLE);
         } else if (alert == Alert.HEADSET && headset != null) {
             showHeadsetCompact();
-        } else if (alert == Alert.WEATHER && weather != null) {
-            showWeatherCompact();
         } else if (showsMessages || (k == null && unreadTotal > 0)) {
             compactLeftImg.setImageDrawable(unreadIcon);
             badgeText.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
@@ -693,8 +649,6 @@ public class IslandView extends FrameLayout {
             compactBars.setVisibility(VISIBLE);
         } else if (k == Kind.HEADSET) {
             showHeadsetCompact();
-        } else if (k == Kind.WEATHER) {
-            showWeatherCompact();
         } else if (k == Kind.DOWNLOAD) {
             compactLeftImg.setImageDrawable(download.icon);
             compactRightText.setText(download.indeterminate || download.max <= 0 ? "…" : pct(download) + " %");
@@ -734,31 +688,12 @@ public class IslandView extends FrameLayout {
         compactLeftImg.setImageDrawable(headsetDrawable(headset));
         compactRing.setLevel(headset.level);
         compactRing.setColors(cTrack, levelColor(headset.level), null);
-        compactRing.setVisibility(VISIBLE);
-        compactRightText.setText(headset.level + " %");
-        compactRightText.setTextColor(levelColor(headset.level));
-        compactRightText.setVisibility(VISIBLE);
-    }
-
-    private void showWeatherCompact() {
-        compactLeftImg.setImageDrawable(new WeatherDrawable(weather.type, weatherColor(weather.type)));
-        compactRightText.setText(weather.shortText);
-        compactRightText.setTextColor(Color.WHITE);
-        compactRightText.setVisibility(VISIBLE);
+        compactRing.setVisibility(VISIBLE); // pas de pourcentage : il s'affiche dans la vue agrandie
     }
 
     private int levelColor(int level) {
         if (level <= prefs.getInt("headset_low", 30)) return level <= 15 ? 0xFFFF453A : 0xFFFFB340;
         return GREEN;
-    }
-
-    private static int weatherColor(int type) {
-        switch (type) {
-            case Weather.STORM: return 0xFFFFD60A;
-            case Weather.WIND: return 0xFFB0E0FF;
-            case Weather.SNOW: return Color.WHITE;
-            default: return 0xFF64B5F6;
-        }
     }
 
     private Drawable headsetDrawable(Headset hs) {
@@ -808,7 +743,7 @@ public class IslandView extends FrameLayout {
         Context c = getContext();
         try {
             if (alert == Alert.CHARGING) { startActivity(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)); return; }
-            Kind k = cardOpen ? cardKind : alert == Alert.HEADSET ? Kind.HEADSET : alert == Alert.WEATHER ? Kind.WEATHER : currentKind();
+            Kind k = cardOpen ? cardKind : alert == Alert.HEADSET ? Kind.HEADSET : currentKind();
             if ((alert == Alert.MESSAGE || k == null) && unreadPkg != null) { launch(unreadPkg); return; }
             if (k == Kind.MUSIC) {
                 if (media.controller != null && media.controller.getSessionActivity() != null) sendPending(media.controller.getSessionActivity());
@@ -817,10 +752,6 @@ public class IslandView extends FrameLayout {
                 if (download.content != null) sendPending(download.content); else launch(download.pkg);
             } else if (k == Kind.HEADSET) {
                 startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
-            } else if (k == Kind.WEATHER) {
-                Intent wi = getContext().getPackageManager().getLaunchIntentForPackage("com.google.android.apps.weather");
-                if (wi != null) startActivity(wi);
-                else startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=m%C3%A9t%C3%A9o")));
             }
         } catch (Exception ignored) { }
         closeCard();
@@ -872,12 +803,10 @@ public class IslandView extends FrameLayout {
 
     private void bindCard(Kind k, boolean crossfade) {
         cardKind = k;
-        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer
-                : k == Kind.WEATHER ? weatherLayer : downloadLayer;
+        View show = k == Kind.MUSIC ? mediaLayer : k == Kind.HEADSET ? headsetLayer : downloadLayer;
         if (k == Kind.MUSIC) { bindMedia(); h.removeCallbacks(tick); h.post(tick); }
         if (k == Kind.HEADSET) bindHeadset();
         if (k == Kind.DOWNLOAD) bindDownload();
-        if (k == Kind.WEATHER) bindWeather();
         for (View v : cardLayers()) {
             if (v == show) {
                 v.setVisibility(VISIBLE);
@@ -1039,13 +968,6 @@ public class IslandView extends FrameLayout {
         headsetLevel.setTextColor(levelColor(headset.level));
         headsetRing.setLevel(headset.level);
         headsetRing.setColors(cTrack, levelColor(headset.level), headsetDrawable(headset));
-    }
-
-    private void bindWeather() {
-        if (weather == null) return;
-        weatherIcon.setImageDrawable(new WeatherDrawable(weather.type, weatherColor(weather.type)));
-        weatherTitle.setText(weather.title);
-        weatherDetail.setText(weather.detail);
     }
 
     private void bindDownload() {
@@ -1332,70 +1254,6 @@ public class IslandView extends FrameLayout {
         }
         @Override public void setAlpha(int a) { p.setAlpha(a); }
         @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-        @Override public int getIntrinsicWidth() { return 64; }
-        @Override public int getIntrinsicHeight() { return 64; }
-    }
-
-    /** Pictogrammes météo : nuage + pluie / neige / éclair, ou vent. */
-    static class WeatherDrawable extends Drawable {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int type;
-        WeatherDrawable(int type, int color) {
-            this.type = type;
-            p.setColor(Color.WHITE);
-            stroke.setColor(color);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeCap(Paint.Cap.ROUND);
-        }
-        @Override public void draw(Canvas c) {
-            Rect b = getBounds();
-            float s = Math.min(b.width(), b.height()), x = b.left + (b.width() - s) / 2f, y = b.top + (b.height() - s) / 2f;
-            stroke.setStrokeWidth(s * 0.08f);
-            if (type == Weather.WIND) {
-                android.graphics.Path w = new android.graphics.Path();
-                w.moveTo(x + s * 0.10f, y + s * 0.35f); w.lineTo(x + s * 0.65f, y + s * 0.35f);
-                w.quadTo(x + s * 0.85f, y + s * 0.35f, x + s * 0.82f, y + s * 0.20f);
-                w.moveTo(x + s * 0.10f, y + s * 0.55f); w.lineTo(x + s * 0.80f, y + s * 0.55f);
-                w.moveTo(x + s * 0.10f, y + s * 0.75f); w.lineTo(x + s * 0.55f, y + s * 0.75f);
-                w.quadTo(x + s * 0.75f, y + s * 0.75f, x + s * 0.72f, y + s * 0.90f);
-                stroke.setStyle(Paint.Style.STROKE);
-                c.drawPath(w, stroke);
-                return;
-            }
-            // nuage
-            c.drawCircle(x + s * 0.35f, y + s * 0.40f, s * 0.17f, p);
-            c.drawCircle(x + s * 0.58f, y + s * 0.33f, s * 0.22f, p);
-            c.drawRoundRect(x + s * 0.14f, y + s * 0.38f, x + s * 0.86f, y + s * 0.58f, s * 0.10f, s * 0.10f, p);
-            if (type == Weather.STORM) {
-                Paint f = new Paint(Paint.ANTI_ALIAS_FLAG);
-                f.setColor(stroke.getColor());
-                android.graphics.Path bolt = new android.graphics.Path();
-                bolt.moveTo(x + s * 0.55f, y + s * 0.58f);
-                bolt.lineTo(x + s * 0.38f, y + s * 0.80f);
-                bolt.lineTo(x + s * 0.50f, y + s * 0.80f);
-                bolt.lineTo(x + s * 0.42f, y + s * 0.98f);
-                bolt.lineTo(x + s * 0.66f, y + s * 0.72f);
-                bolt.lineTo(x + s * 0.54f, y + s * 0.72f);
-                bolt.close();
-                c.drawPath(bolt, f);
-            } else if (type == Weather.SNOW) {
-                Paint f = new Paint(Paint.ANTI_ALIAS_FLAG);
-                f.setColor(stroke.getColor());
-                for (float fx : new float[]{0.30f, 0.50f, 0.70f}) {
-                    c.drawCircle(x + s * fx, y + s * 0.72f, s * 0.045f, f);
-                    c.drawCircle(x + s * (fx - 0.08f), y + s * 0.88f, s * 0.045f, f);
-                }
-            } else {
-                int n = type == Weather.HEAVY_RAIN ? 4 : 3;
-                for (int i = 0; i < n; i++) {
-                    float dx = x + s * (0.28f + i * (0.48f / (n - 1)));
-                    c.drawLine(dx, y + s * 0.68f, dx - s * 0.07f, y + s * 0.90f, stroke);
-                }
-            }
-        }
-        @Override public void setAlpha(int a) { p.setAlpha(a); stroke.setAlpha(a); }
-        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); stroke.setColorFilter(cf); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return 64; }
         @Override public int getIntrinsicHeight() { return 64; }

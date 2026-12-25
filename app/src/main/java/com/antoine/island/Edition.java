@@ -69,7 +69,7 @@ final class Edition {
 
     static String help() {
         return "Gestes : appui = agrandir (et régler la progression d'une musique ou d'une vidéo) · appui long = ouvrir l'appli · "
-             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement, météo) · balayage vers le bas = volet de notifications. "
+             + "balayage gauche / droite = info suivante (musique, écouteurs, téléchargement) · balayage vers le bas = volet de notifications. "
              + "La vue agrandie se replie seule après 5 s. L'île se réduit quand le volet est ouvert, et se masque quand le téléphone "
              + "est verrouillé ou en plein écran.";
     }

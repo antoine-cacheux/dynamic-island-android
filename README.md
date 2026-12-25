@@ -9,9 +9,8 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 - **Au repos** : petit cercle autour de la caméra.
 - **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : icône de l'appli + compteur de non-lus. Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification. Disparaît une fois les messages lus.
 - **Alertes** : un nouveau message ou la mise en charge remplace le contenu **4 s**, puis le précédent revient.
-- **Infos persistantes** : musique / vidéo, téléchargement, météo. Priorité : musique > téléchargement > météo.
-- **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
-- **Météo** : alerte quand une averse, une forte pluie, de la neige, un orage ou des rafales (≥ 70 km/h) arrivent dans l'heure (Open-Meteo).
+- **Infos persistantes** : musique / vidéo, téléchargement. Priorité : musique > téléchargement.
+- **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Pilule repliée : image + bague, sans pourcentage (affiché dans la vue agrandie). Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
 
 ## Gestes
 | Geste | Action |
@@ -35,9 +34,8 @@ L'appli suit le thème **Material You** du téléphone : couleurs tirées du fon
 | Service d'accessibilité | Dessiner autour de la caméra, ouvrir le volet de notifications, connaître le type et la position des fenêtres système (volet ouvert, verrouillage, plein écran). Le contenu des fenêtres n'est jamais lu. |
 | Accès aux notifications | Musique en cours, téléchargements, nombre de messages non lus (lecture seule). |
 | Appareils à proximité (facultatif) | Niveau de batterie des écouteurs Bluetooth. |
-| Position approximative + Internet (facultatif) | Alertes météo : seule la position arrondie à ~5 km est envoyée à Open-Meteo. |
 
-Internet sert **uniquement** aux alertes météo (position approximative vers Open-Meteo). Aucune autre donnée ne quitte le téléphone ; sans l'autorisation de position, rien n'est envoyé.
+L'appli **ne demande pas l'accès Internet** : aucune donnée ne quitte le téléphone.
 
 ## Compiler
 Prérequis : JDK 17+, Android SDK (platform 35, build-tools 35).
@@ -59,7 +57,6 @@ gradle assembleRelease
 - `IslandView` — pilule, carte flottante, animations, gestes.
 - `NotifListener` — sessions média, téléchargements, nombre de messages non lus (lecture seule).
 - `HeadsetMonitor` — batterie et image des écouteurs Bluetooth.
-- `WeatherMonitor` — alertes météo (Open-Meteo).
 - `MainActivity` — écran de configuration.
 - `Palette` — couleurs Material You (teintes système d'Android 12+).
 - `Edition` — étapes d'installation et liens avec les services.

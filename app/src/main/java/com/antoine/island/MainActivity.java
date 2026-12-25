@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
     static final String PREFS = "island";
     private SharedPreferences prefs;
     private LinearLayout root;
-    private TextView mediaStatus, btStatus, wxStatus;
+    private TextView mediaStatus, btStatus;
     private LinearLayout headsetList;
     private String pickingFor; // adresse de l'appareil dont on choisit l'image
     Palette pal;
@@ -64,9 +64,6 @@ public class MainActivity extends Activity {
         steps.add(step(String.valueOf(steps.size() + 1), "Batterie des écouteurs (facultatif)",
                 "Autorisation « Appareils à proximité » : sert uniquement à lire le niveau de batterie des écouteurs Bluetooth connectés.",
                 "Autoriser", v -> requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 2), t -> btStatus = t));
-        steps.add(step(String.valueOf(steps.size() + 1), "Alertes météo (facultatif)",
-                "Position approximative (à ~5 km près) envoyée au service gratuit Open-Meteo pour prévoir averses, orages, rafales et neige dans l'heure. Rien d'autre ne quitte le téléphone.",
-                "Autoriser la position", v -> requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}, 3), t -> wxStatus = t));
         card(steps.toArray(new View[0]));
 
         header("Fonctions");
@@ -77,7 +74,6 @@ public class MainActivity extends Activity {
         fx.add(toggle("Messages non lus (icône + compteur, sans contenu)", "messages", true));
         fx.add(toggle("Téléchargements", "downloads", true));
         fx.add(toggle("Batterie des écouteurs", "headset", true));
-        fx.add(toggle("Alertes météo (averse, orage, rafales, neige)", "weather", true));
         fx.add(toggle("Mise en charge", "charging", true));
         fx.add(toggle("Masquer en plein écran (vidéo, jeu)", "hide_fullscreen", true));
         fx.add(toggle("Réduire l'île quand le volet de notifications est ouvert", "shrink_shade", true));
@@ -141,15 +137,6 @@ public class MainActivity extends Activity {
             island.setHeadset(hs, true);
             root.postDelayed(() -> { if (HeadsetMonitor.instance != null) HeadsetMonitor.instance.reloadImages(); else island.setHeadset(null, false); }, 4200);
         }), new LinearLayout.LayoutParams(0, -2, 1f));
-        tests2.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
-        tests2.addView(button("Météo", v -> {
-            IslandView island = Edition.island();
-            if (island == null) { toastNotReady(); return; }
-            IslandView.Weather w = new IslandView.Weather();
-            w.type = IslandView.Weather.SHOWER; w.title = "Averse"; w.detail = "dans 15 min"; w.shortText = "15 min";
-            island.setWeather(w, true);
-            root.postDelayed(() -> { if (WeatherMonitor.instance != null) WeatherMonitor.instance.redeliver(); else island.setWeather(null, false); }, 4200);
-        }), new LinearLayout.LayoutParams(0, -2, 1f));
         root.addView(tests2);
 
 
@@ -169,10 +156,6 @@ public class MainActivity extends Activity {
         if (Edition.island() != null) Edition.island().recheck();
         refreshMediaStatus();
         if (btStatus != null) status(btStatus, HeadsetMonitor.permitted(this));
-        if (wxStatus != null) status(wxStatus, WeatherMonitor.permitted(this));
-        if (WeatherMonitor.permitted(this)) WeatherMonitor.requestFreshLocation(this, () -> {
-            if (WeatherMonitor.instance != null) WeatherMonitor.instance.fetch();
-        });
         buildHeadsetList();
     }
 
@@ -252,8 +235,7 @@ public class MainActivity extends Activity {
         if (mediaStatus == null) return;
         IslandView isl = Edition.island();
         String ms = "Île : " + (isl == null ? "service d'accessibilité non connecté" : isl.stateDebug())
-                + "\n" + Edition.mediaStatus()
-                + "\nMétéo : " + (prefs.getBoolean("weather", true) ? WeatherMonitor.status : "désactivée");
+                + "\n" + Edition.mediaStatus();
         mediaStatus.setVisibility(ms == null ? View.GONE : View.VISIBLE);
         if (ms != null) mediaStatus.setText(ms);
         ui.removeCallbacksAndMessages(null);

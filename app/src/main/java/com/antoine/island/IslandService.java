@@ -26,7 +26,6 @@ public class IslandService extends AccessibilityService {
     static IslandService instance;
     IslandView island;
     private HeadsetMonitor headset;
-    private WeatherMonitor weather;
     private final Handler h = new Handler(Looper.getMainLooper());
     private boolean sawStatusBar;
 
@@ -38,10 +37,6 @@ public class IslandService extends AccessibilityService {
         }
     };
 
-    private final BroadcastReceiver screenOn = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { if (weather != null) weather.onScreenOn(); }
-    };
-
     private final Runnable checkWindows = this::checkWindows;
 
     @Override protected void onServiceConnected() {
@@ -49,11 +44,8 @@ public class IslandService extends AccessibilityService {
         island = new IslandView(this);
         island.attach();
         registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
-        registerReceiver(screenOn, new IntentFilter(Intent.ACTION_USER_PRESENT));
         headset = new HeadsetMonitor(this);
         headset.start();
-        weather = new WeatherMonitor(this);
-        weather.start();
         NotifListener.pushMediaToIsland();
         NotifListener.recountNow();
         checkWindows();
@@ -97,9 +89,7 @@ public class IslandService extends AccessibilityService {
     @Override public void onDestroy() {
         h.removeCallbacksAndMessages(null);
         try { unregisterReceiver(powerReceiver); } catch (Exception ignored) { }
-        try { unregisterReceiver(screenOn); } catch (Exception ignored) { }
         if (headset != null) headset.stop();
-        if (weather != null) weather.stop();
         if (island != null) island.detach();
         island = null;
         instance = null;
