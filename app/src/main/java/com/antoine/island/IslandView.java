@@ -144,9 +144,8 @@ public class IslandView extends FrameLayout {
     private int cSurface = Color.BLACK, cOutline = 0xFF2C2C2E, cAccent = Color.WHITE,
             cText = Color.WHITE, cTextVar = 0xFF8E8E93, cDotOff = 0xFF48484A, cTrack = 0xFF3A3A3C;
 
-    // ---- bulle détachée à droite de la caméra : messages non lus quand il n'y a rien d'autre
-    private final FrameLayout bubble, bubbleCircle;
-    private final ImageView bubbleIcon;
+    // ---- pastille rouge à droite de la caméra : nombre de messages non lus quand il n'y a rien d'autre
+    private final FrameLayout bubble;
     private final TextView bubbleBadge;
     private final WindowManager.LayoutParams bubbleLp;
     private boolean bubbleOn, bubbleAttached;
@@ -387,31 +386,18 @@ public class IslandView extends FrameLayout {
         scrimLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         scrimLp.setTitle("DynamicIslandScrim");
 
-        // ================= bulle des messages =================
+        // ================= pastille des messages =================
+        // cercle rouge de la taille des puces de la barre d'état (ex. minuteur), avec le nombre
         bubble = new FrameLayout(ctx);
-        bubbleCircle = new FrameLayout(ctx);
-        GradientDrawable bcb = new GradientDrawable();
-        bcb.setShape(GradientDrawable.OVAL);
-        bcb.setColor(Color.BLACK);
-        bubbleCircle.setBackground(bcb);
-        bubbleIcon = new ImageView(ctx);
-        bubbleIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bubbleIcon.setClipToOutline(true);
-        bubbleIcon.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
-        });
-        bubbleCircle.addView(bubbleIcon);
-        bubble.addView(bubbleCircle);
-        bubbleBadge = text(ctx, 9, Color.WHITE, true);
+        bubbleBadge = text(ctx, 12, Color.WHITE, true);
         bubbleBadge.setGravity(Gravity.CENTER);
-        bubbleBadge.setMinWidth(dp(15));
-        bubbleBadge.setPadding(dp(4), 0, dp(4), 0);
+        bubbleBadge.setIncludeFontPadding(false);
+        bubbleBadge.setFontFeatureSettings("tnum");
         GradientDrawable bdg = new GradientDrawable();
         bdg.setColor(0xFFFF3B30);
-        bdg.setCornerRadius(dp(8));
-        bdg.setStroke(dp(1.5f), Color.BLACK);
+        bdg.setCornerRadius(dp(12)); // rond pour 1 chiffre, pilule pour « 12 » ou « 99+ »
         bubbleBadge.setBackground(bdg);
-        bubble.addView(bubbleBadge, new FrameLayout.LayoutParams(-2, dp(15), Gravity.TOP | Gravity.RIGHT));
+        bubble.addView(bubbleBadge, new FrameLayout.LayoutParams(-2, -1, Gravity.CENTER));
         bubble.setAlpha(0f);
         GestureDetector bubbleGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
@@ -625,7 +611,7 @@ public class IslandView extends FrameLayout {
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) why.add("paysage");
         if (!why.isEmpty()) return "masquée : " + TextUtils.join(", ", why);
         if (shadeOpen) return "réduite (volet ouvert)";
-        if (bubbleOn) return "affichée (bulle des messages)";
+        if (bubbleOn) return "pastille des messages (pilule masquée)";
         Kind k = compactKind();
         return "affichée" + (k != null ? " (" + k.name().toLowerCase() + ")" : unreadTotal > 0 ? " (messages)" : " (repos)");
     }
@@ -678,7 +664,7 @@ public class IslandView extends FrameLayout {
         boolean showsMessages = alert == Alert.MESSAGE && unreadTotal > 0;
         boolean alertOn = alert == Alert.CHARGING || showsMessages
                 || (alert == Alert.HEADSET && headset != null);
-        // rien d'autre que des messages non lus : la pilule reste repliée et une bulle se détache à droite
+        // rien d'autre que des messages non lus : pas de pilule sur la caméra, seulement une pastille rouge à droite
         boolean messagesOnly = unreadTotal > 0 && k == null && alert != Alert.CHARGING
                 && !(alert == Alert.HEADSET && headset != null);
         // volet de notifications ouvert : l'île se réduit autour de la caméra
@@ -722,7 +708,7 @@ public class IslandView extends FrameLayout {
                     .withEndAction(() -> { if (compactLayer.getAlpha() == 0f) compactLayer.setVisibility(GONE); }).start();
         }
 
-        boolean invisible = hidden || (idle && !prefs.getBoolean("always", true));
+        boolean invisible = hidden || messagesOnly || (idle && !prefs.getBoolean("always", true));
         if (invisible) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         setAlpha(invisible ? 0f : 1f);
@@ -745,28 +731,22 @@ public class IslandView extends FrameLayout {
     // ------------------------------------------------------------ bulle des messages
 
     private void layoutBubble() {
-        float[] t = target(false);
-        int d = Math.round(t[1]);                 // même hauteur que la pilule
-        int extra = dp(6);                        // place pour le compteur qui déborde
-        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(d, d, Gravity.BOTTOM | Gravity.LEFT);
-        bubbleCircle.setLayoutParams(clp);
-        int in = Math.max(dp(3), d / 8);
-        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(d - 2 * in, d - 2 * in, Gravity.CENTER);
-        bubbleIcon.setLayoutParams(ilp);
-        bubbleLp.width = d + extra;
-        bubbleLp.height = d + extra;
-        bubbleLp.x = Math.round(pillCx() + t[0] / 2f + dp(6)); // détachée : petit espace après la pilule
-        bubbleLp.y = pillY() - extra;
+        int d = dp(24);                           // hauteur des puces de la barre d'état
+        bubbleBadge.setMinWidth(d);
+        bubbleBadge.setPadding(dp(6), 0, dp(6), 0);
+        bubbleLp.width = WindowManager.LayoutParams.WRAP_CONTENT;
+        bubbleLp.height = d;
+        // à droite du trou de la caméra, centrée verticalement sur lui
+        int holeCenterY = holeTop + dp(prefs.getInt("pad", 5)) + holeH / 2 + dp(prefs.getInt("off_y", 0));
+        bubbleLp.x = Math.round(pillCx() + holeW / 2f + dp(10));
+        bubbleLp.y = Math.max(0, holeCenterY - d / 2);
         bubble.setPivotX(0);
-        bubble.setPivotY(extra + d / 2f);
+        bubble.setPivotY(d / 2f);
         if (bubbleAttached) { try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { } }
     }
 
     private void setBubble(boolean on, boolean animate) {
-        if (on) {
-            bubbleIcon.setImageDrawable(unreadIcon);
-            bubbleBadge.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
-        }
+        if (on) bubbleBadge.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
         if (on == bubbleOn || !bubbleAttached) return;
         bubbleOn = on;
         if (on) bubbleLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -775,13 +755,13 @@ public class IslandView extends FrameLayout {
         bubble.animate().cancel();
         if (on) {
             // la bulle sort de la pilule et se détache vers la droite
-            bubble.setTranslationX(-dp(18));
+            bubble.setTranslationX(-dp(12));
             bubble.setScaleX(0.4f);
             bubble.setScaleY(0.4f);
             bubble.animate().translationX(0).scaleX(1f).scaleY(1f).alpha(1f)
                     .setDuration(animate ? 420 : 0).setInterpolator(new OvershootInterpolator(1.6f)).start();
         } else {
-            bubble.animate().translationX(-dp(18)).scaleX(0.4f).scaleY(0.4f).alpha(0f)
+            bubble.animate().translationX(-dp(12)).scaleX(0.4f).scaleY(0.4f).alpha(0f)
                     .setDuration(animate ? 220 : 0).setInterpolator(new DecelerateInterpolator()).start();
         }
     }
