@@ -167,7 +167,11 @@ public class IslandView extends FrameLayout {
     private int msgCount;        // messages de cette appli encore dans le volet
     private boolean locked, fullscreen;
 
-    private final Runnable endAlert = () -> { alert = Alert.NONE; refresh(true); };
+    /** Fin d'une alerte : le contenu s'efface d'abord (rétrécit + fondu), puis la pilule revient. */
+    private final Runnable endAlert = () -> {
+        if (alert == Alert.NONE) return;
+        popOut(() -> { alert = Alert.NONE; refresh(true); });
+    };
     private final Runnable collapse = this::closeCard;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -320,14 +324,14 @@ public class IslandView extends FrameLayout {
         LinearLayout ctl = new LinearLayout(ctx);
         ctl.setGravity(Gravity.CENTER);
         btnPrev = button(ctx, new Glyph(Glyph.PREV, dp(26)), v -> transport(0));
-        btnPlay = button(ctx, new Glyph(Glyph.PAUSE, dp(22)), v -> transport(1));
+        btnPlay = button(ctx, new Glyph(Glyph.PAUSE, dp(16)), v -> transport(1));
         // lecture / pause : bouton rond plein, comme le lecteur multimédia d'Android
         playBg.setShape(GradientDrawable.OVAL);
         btnPlay.setBackground(playBg);
         btnNext = button(ctx, new Glyph(Glyph.NEXT, dp(26)), v -> transport(2));
         ctl.addView(btnPrev, new LinearLayout.LayoutParams(dp(64), dp(48)));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(56), dp(56));
-        plp.leftMargin = plp.rightMargin = dp(12);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        plp.leftMargin = plp.rightMargin = dp(18);
         ctl.addView(btnPlay, plp);
         ctl.addView(btnNext, new LinearLayout.LayoutParams(dp(64), dp(48)));
         mediaLayer.addView(ctl, new LinearLayout.LayoutParams(-1, -2));
@@ -409,10 +413,10 @@ public class IslandView extends FrameLayout {
         msgBadgeBg.setColor(cAccent);
         msgBadge.setTextColor(cOnAccent);
         playBg.setColor(cAccent);
-        btnPrev.setImageDrawable(tinted(new Glyph(Glyph.PREV, dp(26)), cText));
-        btnNext.setImageDrawable(tinted(new Glyph(Glyph.NEXT, dp(26)), cText));
+        btnPrev.setImageDrawable(tinted(new Glyph(Glyph.PREV, dp(22)), cText));
+        btnNext.setImageDrawable(tinted(new Glyph(Glyph.NEXT, dp(22)), cText));
         if (media != null) bindMedia();
-        else btnPlay.setImageDrawable(tinted(new Glyph(Glyph.PLAY, dp(22)), cOnAccent));
+        else btnPlay.setImageDrawable(tinted(new Glyph(Glyph.PLAY, dp(16)), cOnAccent));
         cbg.setColor(cSurface);
         cbg.setStroke(Math.max(1, dp(1) / 2), cOutline);
         for (TextView t : new TextView[]{mediaTitle, headsetName, downloadApp, downloadPct}) t.setTextColor(cText);
@@ -632,6 +636,48 @@ public class IslandView extends FrameLayout {
         h.removeCallbacks(endAlert);
         h.postDelayed(endAlert, a == Alert.MESSAGE ? MESSAGE_MS : ALERT_MS);
         refresh(true);
+        popIn(); // la pilule s'étire, puis l'icône et le nombre apparaissent avec un petit rebond
+    }
+
+    private View[] compactParts() { return new View[]{compactLeftImg, compactRightText, msgBadge, compactRing, compactBars}; }
+
+    private void popIn() {
+        long delay = 140; // laisse la pilule commencer à s'élargir
+        for (View v : compactParts()) {
+            v.animate().cancel();
+            if (v.getVisibility() != VISIBLE) { v.setScaleX(1f); v.setScaleY(1f); v.setAlpha(1f); continue; }
+            v.setScaleX(0.3f);
+            v.setScaleY(0.3f);
+            v.setAlpha(0f);
+            v.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(delay).setDuration(340)
+                    .setInterpolator(new OvershootInterpolator(2f)).withEndAction(null).start();
+            delay += 70; // l'icône à gauche, puis le nombre à droite
+        }
+    }
+
+    private void popOut(Runnable end) {
+        boolean any = false;
+        for (View v : compactParts()) {
+            v.animate().cancel();
+            if (v.getVisibility() != VISIBLE || !compactLayer.isShown()) continue;
+            any = true;
+            v.animate().scaleX(0.4f).scaleY(0.4f).alpha(0f).setStartDelay(0).setDuration(200)
+                    .setInterpolator(new DecelerateInterpolator()).withEndAction(null).start();
+        }
+        h.postDelayed(() -> {
+            for (View v : compactParts()) { v.animate().cancel(); v.setScaleX(1f); v.setScaleY(1f); v.setAlpha(1f); }
+            end.run();
+            if (compactKind() != null && !shadeOpen && !islandOff()) fadeInParts();
+        }, any ? 210 : 0);
+    }
+
+    /** Contenu qui revient après une alerte (ex. la musique) : fondu doux au lieu d'un changement sec. */
+    private void fadeInParts() {
+        for (View v : compactParts()) {
+            if (v.getVisibility() != VISIBLE) continue;
+            v.setAlpha(0f);
+            v.animate().alpha(1f).setStartDelay(120).setDuration(220).withEndAction(null).start();
+        }
     }
 
     private void refresh(boolean animate) {
@@ -686,7 +732,8 @@ public class IslandView extends FrameLayout {
         boolean invisible = hidden || (idle && !prefs.getBoolean("always", true));
         if (invisible) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        setAlpha(invisible ? 0f : 1f);
+        float a = invisible ? 0f : 1f;
+        if (getAlpha() != a) animate().alpha(a).setDuration(animate ? 200 : 0).start(); // apparition en fondu
 
         float[] t = target(!idle);
         if (animate) animateTo(t[0], t[1], t[2], 420, null);
@@ -970,7 +1017,7 @@ public class IslandView extends FrameLayout {
         mediaArtist.setText(media.artist == null ? "" : media.artist);
         if (media.art != null) mediaArt.setImageBitmap(media.art);
         else mediaArt.setImageDrawable(new Glyph(Glyph.PLAY, dp(40)));
-        btnPlay.setImageDrawable(tinted(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(22)), cOnAccent));
+        btnPlay.setImageDrawable(tinted(new Glyph(media.playing ? Glyph.PAUSE : Glyph.PLAY, dp(16)), cOnAccent));
         int accent = media.art != null ? accentOf(media.art) : cAccent;
         compactBars.setColor(accent);
         mediaBars.setColor(accent);
