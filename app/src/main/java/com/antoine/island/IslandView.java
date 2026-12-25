@@ -144,6 +144,13 @@ public class IslandView extends FrameLayout {
     private int cSurface = Color.BLACK, cOutline = 0xFF2C2C2E, cAccent = Color.WHITE,
             cText = Color.WHITE, cTextVar = 0xFF8E8E93, cDotOff = 0xFF48484A, cTrack = 0xFF3A3A3C;
 
+    // ---- bulle détachée à droite de la caméra : messages non lus quand il n'y a rien d'autre
+    private final FrameLayout bubble, bubbleCircle;
+    private final ImageView bubbleIcon;
+    private final TextView bubbleBadge;
+    private final WindowManager.LayoutParams bubbleLp;
+    private boolean bubbleOn, bubbleAttached;
+
     // ---- couche invisible : un toucher ailleurs replie la vue agrandie
     private final View scrim;
     private final WindowManager.LayoutParams scrimLp;
@@ -172,7 +179,7 @@ public class IslandView extends FrameLayout {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (p, k) -> { if ("island_theme".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); };
+            (p, k) -> { if ("island_theme".equals(k)) applyTheme(); computeGeometry(); refresh(false); layoutCard(); layoutBubble(); };
 
     /**
      * Verrouillage : masquée dès l'extinction de l'écran, et elle ne revient qu'une fois le
@@ -379,6 +386,47 @@ public class IslandView extends FrameLayout {
         scrimLp = overlayParams(1, 1);
         scrimLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         scrimLp.setTitle("DynamicIslandScrim");
+
+        // ================= bulle des messages =================
+        bubble = new FrameLayout(ctx);
+        bubbleCircle = new FrameLayout(ctx);
+        GradientDrawable bcb = new GradientDrawable();
+        bcb.setShape(GradientDrawable.OVAL);
+        bcb.setColor(Color.BLACK);
+        bubbleCircle.setBackground(bcb);
+        bubbleIcon = new ImageView(ctx);
+        bubbleIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bubbleIcon.setClipToOutline(true);
+        bubbleIcon.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
+        });
+        bubbleCircle.addView(bubbleIcon);
+        bubble.addView(bubbleCircle);
+        bubbleBadge = text(ctx, 9, Color.WHITE, true);
+        bubbleBadge.setGravity(Gravity.CENTER);
+        bubbleBadge.setMinWidth(dp(15));
+        bubbleBadge.setPadding(dp(4), 0, dp(4), 0);
+        GradientDrawable bdg = new GradientDrawable();
+        bdg.setColor(0xFFFF3B30);
+        bdg.setCornerRadius(dp(8));
+        bdg.setStroke(dp(1.5f), Color.BLACK);
+        bubbleBadge.setBackground(bdg);
+        bubble.addView(bubbleBadge, new FrameLayout.LayoutParams(-2, dp(15), Gravity.TOP | Gravity.RIGHT));
+        bubble.setAlpha(0f);
+        GestureDetector bubbleGd = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) { pulseBubble(); return true; } // pas de grande notification
+            @Override public void onLongPress(MotionEvent e) { haptic(); if (unreadPkg != null) try { launch(unreadPkg); } catch (Exception ignored) { } }
+            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
+                if (vy > 400 && Math.abs(vy) > Math.abs(vx)) { Edition.openShade(getContext()); return true; }
+                return false;
+            }
+        });
+        bubble.setOnTouchListener((v, e) -> bubbleGd.onTouchEvent(e));
+        bubbleLp = overlayParams(1, 1);
+        bubbleLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        bubbleLp.setTitle("DynamicIslandBubble");
+
         applyTheme();
     }
 
@@ -459,6 +507,8 @@ public class IslandView extends FrameLayout {
         wm.addView(this, lp);
         attached = true;
         try { wm.addView(card, cardLp); cardAttached = true; } catch (Exception ignored) { }
+        layoutBubble();
+        try { wm.addView(bubble, bubbleLp); bubbleAttached = true; } catch (Exception ignored) { }
         prefs.registerOnSharedPreferenceChangeListener(prefListener);
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_SCREEN_OFF);
@@ -473,8 +523,8 @@ public class IslandView extends FrameLayout {
         try { getContext().unregisterReceiver(screenReceiver); } catch (Exception ignored) { }
         h.removeCallbacksAndMessages(null);
         if (anim != null) anim.cancel();
-        for (View v : new View[]{card, this, scrim}) { try { wm.removeView(v); } catch (Exception ignored) { } }
-        attached = cardAttached = scrimAttached = false;
+        for (View v : new View[]{bubble, card, this, scrim}) { try { wm.removeView(v); } catch (Exception ignored) { } }
+        attached = cardAttached = scrimAttached = bubbleAttached = false;
     }
 
     void onConfigChanged() {
@@ -482,6 +532,7 @@ public class IslandView extends FrameLayout {
         computeGeometry();
         refresh(false);
         layoutCard();
+        layoutBubble();
     }
 
     private void updateLocked() {
@@ -574,6 +625,7 @@ public class IslandView extends FrameLayout {
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) why.add("paysage");
         if (!why.isEmpty()) return "masquée : " + TextUtils.join(", ", why);
         if (shadeOpen) return "réduite (volet ouvert)";
+        if (bubbleOn) return "affichée (bulle des messages)";
         Kind k = compactKind();
         return "affichée" + (k != null ? " (" + k.name().toLowerCase() + ")" : unreadTotal > 0 ? " (messages)" : " (repos)");
     }
@@ -612,7 +664,9 @@ public class IslandView extends FrameLayout {
         if (a == Alert.MESSAGE) haptic();
         h.removeCallbacks(endAlert);
         h.postDelayed(endAlert, ALERT_MS);
+        boolean wasOn = bubbleOn;
         refresh(true);
+        if (a == Alert.MESSAGE && wasOn && bubbleOn) pulseBubble(); // nouveau message : la bulle rebondit
     }
 
     private void refresh(boolean animate) {
@@ -624,8 +678,12 @@ public class IslandView extends FrameLayout {
         boolean showsMessages = alert == Alert.MESSAGE && unreadTotal > 0;
         boolean alertOn = alert == Alert.CHARGING || showsMessages
                 || (alert == Alert.HEADSET && headset != null);
+        // rien d'autre que des messages non lus : la pilule reste repliée et une bulle se détache à droite
+        boolean messagesOnly = unreadTotal > 0 && k == null && alert != Alert.CHARGING
+                && !(alert == Alert.HEADSET && headset != null);
         // volet de notifications ouvert : l'île se réduit autour de la caméra
-        boolean idle = shadeOpen || !(alertOn || k != null || unreadTotal > 0);
+        boolean idle = shadeOpen || messagesOnly || !(alertOn || k != null || unreadTotal > 0);
+        setBubble(messagesOnly && !shadeOpen && !hidden, animate);
 
         compactLeftImg.clearColorFilter();
         compactRightText.setVisibility(GONE);
@@ -682,6 +740,58 @@ public class IslandView extends FrameLayout {
             else if (selected != null && a.contains(selected) && selected != cardKind) bindCard(selected, true);
             else bindDots();
         }
+    }
+
+    // ------------------------------------------------------------ bulle des messages
+
+    private void layoutBubble() {
+        float[] t = target(false);
+        int d = Math.round(t[1]);                 // même hauteur que la pilule
+        int extra = dp(6);                        // place pour le compteur qui déborde
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(d, d, Gravity.BOTTOM | Gravity.LEFT);
+        bubbleCircle.setLayoutParams(clp);
+        int in = Math.max(dp(3), d / 8);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(d - 2 * in, d - 2 * in, Gravity.CENTER);
+        bubbleIcon.setLayoutParams(ilp);
+        bubbleLp.width = d + extra;
+        bubbleLp.height = d + extra;
+        bubbleLp.x = Math.round(pillCx() + t[0] / 2f + dp(6)); // détachée : petit espace après la pilule
+        bubbleLp.y = pillY() - extra;
+        bubble.setPivotX(0);
+        bubble.setPivotY(extra + d / 2f);
+        if (bubbleAttached) { try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { } }
+    }
+
+    private void setBubble(boolean on, boolean animate) {
+        if (on) {
+            bubbleIcon.setImageDrawable(unreadIcon);
+            bubbleBadge.setText(unreadTotal > 99 ? "99+" : String.valueOf(unreadTotal));
+        }
+        if (on == bubbleOn || !bubbleAttached) return;
+        bubbleOn = on;
+        if (on) bubbleLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else bubbleLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { }
+        bubble.animate().cancel();
+        if (on) {
+            // la bulle sort de la pilule et se détache vers la droite
+            bubble.setTranslationX(-dp(18));
+            bubble.setScaleX(0.4f);
+            bubble.setScaleY(0.4f);
+            bubble.animate().translationX(0).scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(animate ? 420 : 0).setInterpolator(new OvershootInterpolator(1.6f)).start();
+        } else {
+            bubble.animate().translationX(-dp(18)).scaleX(0.4f).scaleY(0.4f).alpha(0f)
+                    .setDuration(animate ? 220 : 0).setInterpolator(new DecelerateInterpolator()).start();
+        }
+    }
+
+    private void pulseBubble() {
+        if (!bubbleOn) return;
+        bubble.animate().cancel();
+        bubble.animate().scaleX(1.18f).scaleY(1.18f).setDuration(120).setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> bubble.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                        .setInterpolator(new OvershootInterpolator(2f)).start()).start();
     }
 
     private void showHeadsetCompact() {

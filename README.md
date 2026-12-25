@@ -7,7 +7,7 @@ La pilule donne un **aperçu bref** qui complète Android sans faire doublon. Le
 
 ## Ce qui s'affiche (une seule information à la fois)
 - **Au repos** : petit cercle autour de la caméra.
-- **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : icône de l'appli + compteur de non-lus. Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification. Disparaît une fois les messages lus.
+- **Messages** (WhatsApp, Messenger, Instagram, Signal, SMS, e-mails…) : icône de l'appli + compteur de non-lus. Quand il n'y a rien d'autre, la pilule reste repliée autour de la caméra et une **bulle ronde se détache à droite** avec l'icône et le compteur (appui long = ouvrir l'appli). Jamais de contenu, d'expéditeur ni d'objet, pas de grande notification. Disparaît une fois les messages lus.
 - **Alertes** : un nouveau message ou la mise en charge remplace le contenu **4 s**, puis le précédent revient.
 - **Infos persistantes** : musique / vidéo, téléchargement. Priorité : musique > téléchargement.
 - **Écouteurs** : la batterie s'affiche une fois à la connexion (bague façon iOS, style Material), puis en appuyant sur l'île. Pilule repliée : image + bague, sans pourcentage (affiché dans la vue agrandie). Elle reste dans la pilule seulement si elle est faible (seuil réglable, 30 % par défaut). On peut choisir une image pour chaque paire d'écouteurs.
